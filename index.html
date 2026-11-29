@@ -1,0 +1,81 @@
+<title>Leon i partiklar</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@800&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one full-bleed canvas, a single caption line pinned to the bottom edge */
+:root {
+  --ink: #06080f; --glow: #7fd4ff; --hot: #ff6ad5; --dim: #8a93b8;
+  --display: "Unbounded", "Arial Black", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ink); color: var(--dim); overflow: hidden; font-family: var(--mono); }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+.hint {
+  position: fixed; left: 0; right: 0; bottom: 0; text-align: center; font-size: 12px; letter-spacing: .12em;
+  text-transform: uppercase; pointer-events: none;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.hint b { color: var(--glow); font-weight: 400; }
+</style>
+<canvas id="c"></canvas>
+<p class="hint">Dra fingret genom texten · <b>tryck</b> för nästa ord</p>
+<script>
+const words = ["LEON", "1 MIN", "TICK TACK", "IMPONERAD?", "TACK ✦"];
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let W, H, dpr, pts = [], wi = 0, ptr = { x: -9999, y: -9999, down: false };
+
+function targets(word) {
+  const o = document.createElement("canvas"), g = o.getContext("2d");
+  o.width = W; o.height = H;
+  let size = Math.min(W / (word.length * 0.72), H * 0.32);
+  g.font = `800 ${size}px Unbounded, "Arial Black", sans-serif`;
+  g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff";
+  g.fillText(word, W / 2, H / 2);
+  const step = Math.max(3, Math.round(Math.sqrt(W * H / 5200)) * dpr);
+  const d = g.getImageData(0, 0, W, H).data, out = [];
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step)
+    if (d[(y * W + x) * 4 + 3] > 128) out.push([x, y]);
+  return out;
+}
+function setWord() {
+  const t = targets(words[wi]);
+  while (pts.length < t.length) pts.push({ x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0, tx: 0, ty: 0, h: Math.random() });
+  pts.forEach((p, i) => {
+    if (i < t.length) { [p.tx, p.ty] = t[i]; p.free = false; }
+    else { p.free = true; p.tx = Math.random() * W; p.ty = H + 40 * dpr; }
+    p.vx += (Math.random() - .5) * 30 * dpr; p.vy += (Math.random() - .5) * 30 * dpr;
+  });
+  pts.sort(() => Math.random() - .5);
+}
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr;
+  setWord();
+}
+function frame() {
+  ctx.fillStyle = "rgba(6,8,15,0.28)"; ctx.fillRect(0, 0, W, H);
+  const R = 90 * dpr, r2 = R * R;
+  for (const p of pts) {
+    const dx = p.x - ptr.x, dy = p.y - ptr.y, dd = dx * dx + dy * dy;
+    if (dd < r2) { const f = (1 - dd / r2) * 9 * dpr / Math.sqrt(dd + 1); p.vx += dx * f; p.vy += dy * f; }
+    p.vx += (p.tx - p.x) * 0.012; p.vy += (p.ty - p.y) * 0.012;
+    p.vx *= 0.86; p.vy *= 0.86; p.x += p.vx; p.y += p.vy;
+    const sp = Math.min(1, Math.hypot(p.vx, p.vy) / (6 * dpr));
+    ctx.fillStyle = sp > .25 ? `hsl(${315 - sp * 40},100%,${62 + sp * 10}%)` : `hsl(${195 + p.h * 20},100%,${70 + p.h * 12}%)`;
+    const s = (1.4 + sp * 1.6) * dpr;
+    ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+  }
+  requestAnimationFrame(frame);
+}
+function move(e) { ptr.x = e.clientX * dpr; ptr.y = e.clientY * dpr; }
+cv.addEventListener("pointermove", move);
+cv.addEventListener("pointerdown", e => { move(e); ptr.t = performance.now(); });
+cv.addEventListener("pointerup", () => { if (performance.now() - ptr.t < 250) { wi = (wi + 1) % words.length; setWord(); } ptr.x = ptr.y = -9999; });
+cv.addEventListener("pointerleave", () => { ptr.x = ptr.y = -9999; });
+addEventListener("resize", resize);
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { resize(); if (reduce) { pts.forEach(p => { p.x = p.tx; p.y = p.ty; }); } frame(); });
+</script>

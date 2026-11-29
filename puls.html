@@ -1,0 +1,199 @@
+<title>PULS</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,800;125,900&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: night-city map hero, then a single column of editorial sections on the same dark ground */
+:root {
+  --night: #0b0d1f; --panel: #14173a; --line: #262a5c;
+  --sodium: #ffa53a; --cyan: #5ee6ff; --text: #e9eaff; --mute: #9a9dcc;
+  --display: "Archivo", "Arial Black", sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--night); color: var(--text); font: 16px/1.6 var(--body); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--display); font-stretch: 125%; font-weight: 900; line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+.eyebrow { font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--sodium); }
+.hero { position: relative; min-height: 640px; overflow: hidden; border-bottom: 1px solid var(--line); }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+.hero .wrap { position: relative; padding-block: 72px 48px; pointer-events: none; display: grid; gap: 20px; }
+.hero h1 { font-size: clamp(64px, 16vw, 168px); color: var(--text); }
+.hero h1 span { color: var(--sodium); text-shadow: 0 0 40px rgba(255,165,58,.45); }
+.hero p.lead { font-size: clamp(18px, 2.4vw, 22px); max-width: 30ch; color: var(--text); margin: 0; }
+.card { pointer-events: auto; background: rgba(20,23,58,.88); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; width: min(340px, 100%); font-family: var(--mono); font-size: 13px; }
+.card h3 { font-size: 18px; margin-bottom: 10px; }
+.card dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; }
+.card dt { color: var(--mute); } .card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: var(--cyan); }
+.card .tip { color: var(--mute); margin-top: 10px; font-size: 12px; }
+section { padding-block: 80px; border-bottom: 1px solid var(--line); }
+section h2 { font-size: clamp(34px, 6vw, 60px); margin-block: 12px 24px; }
+section > .wrap > p { max-width: 62ch; color: var(--mute); font-size: 18px; margin: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 40px; }
+.grid > div { background: var(--night); padding: 24px; min-width: 0; display: grid; gap: 8px; align-content: start; }
+.grid .k { font: 600 12px var(--mono); color: var(--cyan); letter-spacing: .1em; }
+.grid h3 { font-size: 22px; }
+.grid p { margin: 0; color: var(--mute); font-size: 15px; }
+.money { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 40px; }
+.money > div { border-top: 3px solid var(--sodium); padding-top: 16px; display: grid; gap: 6px; }
+.money .n { font: 900 40px var(--display); font-stretch: 125%; color: var(--sodium); font-variant-numeric: tabular-nums; }
+.money p { margin: 0; color: var(--mute); font-size: 15px; }
+.note { font: 12px var(--mono); color: var(--mute); margin-top: 20px; }
+.calc { margin-top: 40px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; display: grid; gap: 20px; }
+.calc label { display: grid; gap: 8px; font: 600 13px var(--mono); color: var(--mute); }
+.calc input[type=range] { width: 100%; accent-color: var(--sodium); }
+.calc output { color: var(--text); }
+.calc .res { display: flex; flex-wrap: wrap; gap: 32px; font-family: var(--mono); }
+.calc .res b { display: block; font: 900 32px var(--display); font-stretch: 125%; color: var(--cyan); font-variant-numeric: tabular-nums; }
+ol.steps { list-style: none; padding: 0; margin: 40px 0 0; display: grid; gap: 0; counter-reset: s; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 64px 1fr; gap: 16px; padding-block: 20px; border-top: 1px solid var(--line); }
+ol.steps li::before { content: "V" counter(s); font: 600 14px var(--mono); color: var(--sodium); padding-top: 4px; }
+ol.steps h3 { font-size: 20px; margin-bottom: 4px; }
+ol.steps p { margin: 0; color: var(--mute); }
+footer { padding-block: 40px 60px; color: var(--mute); font: 13px var(--mono); }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+@media (max-width: 520px) { .hero { min-height: 720px; } }
+</style>
+
+<header class="hero">
+  <canvas id="map" aria-label="Karta över PULS-nav i staden"></canvas>
+  <div class="wrap">
+    <div class="eyebrow">Affärsidé · Infrastruktur för gatukultur</div>
+    <h1>PU<span>L</span>S</h1>
+    <p class="lead">Solcellsnav i skateparker, på basketplaner och där folk faktiskt hänger efter skolan.</p>
+    <div class="card" id="card" aria-live="polite">
+      <h3 id="cname">Tryck på ett nav</h3>
+      <dl>
+        <dt>Här nu</dt><dd id="cnow">–</dd>
+        <dt>Batteri</dt><dd id="cbat">–</dd>
+        <dt>Ljus till</dt><dd id="clight">–</dd>
+        <dt>Låt i kön</dt><dd id="cmusic">–</dd>
+      </dl>
+      <div class="tip">Exempeldata · varje prick är ett nav</div>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow">Problemet</div>
+    <h2>Staden släcker ner kl. 21. Livet gör det inte.</h2>
+    <p>Skateparker och planer är byggda för dagtid. Mobilen dör, belysningen slocknar, ingen vet om det är folk där, och kommunen har ingen aning om hur platsen används. Ungdomar flyttar till parkeringshus och köpcentrum.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow">Navet</div>
+    <h2>En stolpe. Sex saker staden saknar.</h2>
+    <div class="grid">
+      <div><span class="k">LADDA</span><h3>USB-C och elsparkcykel</h3><p>Solpanel plus batteri på 5 kWh räcker till ungefär 400 mobilladdningar per dygn.</p></div>
+      <div><span class="k">LJUS</span><h3>Ljus på begäran</h3><p>Tryck i appen så tänds planen i 30 minuter, fram till kommunens gräns (t.ex. 23:00).</p></div>
+      <div><span class="k">LJUD</span><h3>Delad musikkö</h3><p>Högtalare med röstning i appen. Volymen sänks automatiskt efter 22.</p></div>
+      <div><span class="k">LIVE</span><h3>Vem är här?</h3><p>Anonym räknare som visar hur många som är på plats, så att du vet om det är värt att dra dit.</p></div>
+      <div><span class="k">TRYGG</span><h3>Nödknapp och wifi</h3><p>Direktlinje till 112 och gratis wifi med låg hastighet.</p></div>
+      <div><span class="k">DATA</span><h3>Hur platsen används</h3><p>Anonym statistik som kommunen betalar för, så att nästa park byggs rätt.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow">Affärsmodellen</div>
+    <h2>Tre som betalar. Användaren betalar inget.</h2>
+    <div class="money">
+      <div><span class="n">4 900 kr</span><h3>Kommunen / mån</h3><p>Leasing per nav, inklusive drift, service och dataportal. Billigare än en extra fritidsledare.</p></div>
+      <div><span class="n">15 000 kr</span><h3>Varumärket / mån</h3><p>Ett skate- eller dryckesmärke sponsrar en hel park: logga på stolpen, event i appen, egen spellista.</p></div>
+      <div><span class="n">20 %</span><h3>Event och drops</h3><p>Biljetter till jams och turneringar som bokas via navet. PULS tar en andel.</p></div>
+    </div>
+    <div class="calc">
+      <label for="hubs">Antal nav i drift: <output id="hubsOut">25</output></label>
+      <input type="range" id="hubs" min="1" max="200" value="25">
+      <label for="spons">Andel nav med sponsor: <output id="sponsOut">30 %</output></label>
+      <input type="range" id="spons" min="0" max="100" value="30">
+      <div class="res">
+        <div>Intäkt / år<b id="rev">–</b></div>
+        <div>Laddningar / år<b id="charges">–</b></div>
+      </div>
+    </div>
+    <p class="note">Alla siffror är uppskattningar att testa, inte fakta. Kalkylen räknar på kommun- och sponsorintäkter, utan event.</p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow">Så börjar du</div>
+    <h2>Från idé till första navet.</h2>
+    <ol class="steps">
+      <li><div><h3>Prata med 20 som skejtar</h3><p>Fråga vad som saknas på deras plats. Spela in svaren. Det blir ditt viktigaste säljmaterial.</p></div></li>
+      <li><div><h3>Bygg en prototyp</h3><p>En powerbank, en solpanel och en Raspberry Pi i en låda. Ställ ut den en helg och räkna hur många som använder den.</p></div></li>
+      <li><div><h3>Mejla kommunens fritidsförvaltning</h3><p>Visa siffrorna från helgen. Be om en gratis pilot på tre månader i en park.</p></div></li>
+      <li><div><h3>Ta in första sponsorn</h3><p>Med en pilot igång kan du gå till en lokal skatebutik och sedan till ett större märke.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<footer><div class="wrap">PULS · skiss av Leon · version 0.1</div></footer>
+
+<script>
+const names = ["Rålis Skate", "Fryshuset Court", "Hagaparken Bowl", "Kvarnholmen Pump", "Slussen Plaza", "Tensta Court", "Hornstull Ramp", "Skarpnäck DIY", "Ladugård Plan", "Hammarby Kaj"];
+const songs = ["Yung Lean – Ginseng Strip", "Cleo Sol – Rise", "Einár – Katten i trakten", "Frank Ocean – Nights", "Ant Wan – Oh No", "Kendrick – Alright", "Zara Larsson – Lush Life"];
+const cv = document.getElementById("map"), ctx = cv.getContext("2d");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let W, H, dpr, roads = [], hubs = [], sel = -1, t0 = performance.now();
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function build() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  const r = cv.getBoundingClientRect(); W = cv.width = r.width * dpr; H = cv.height = r.height * dpr;
+  roads = []; const g = 70 * dpr;
+  for (let x = -g; x < W + g; x += g * rnd(.7, 1.6)) roads.push([x, 0, x + rnd(-60, 60) * dpr, H, rnd(.3, 1)]);
+  for (let y = -g; y < H + g; y += g * rnd(.7, 1.6)) roads.push([0, y, W, y + rnd(-80, 80) * dpr, rnd(.3, 1)]);
+  hubs = names.map((n, i) => ({ n, x: rnd(.08, .92) * W, y: rnd(.12, .9) * H, now: Math.round(rnd(2, 38)), bat: Math.round(rnd(40, 99)), light: ["22:30", "23:00", "21:45", "23:00"][i % 4], song: songs[i % songs.length], ph: rnd(0, 6) }));
+}
+function draw(t) {
+  const s = (t - t0) / 1000;
+  ctx.fillStyle = "#0b0d1f"; ctx.fillRect(0, 0, W, H);
+  for (const [x1, y1, x2, y2, w] of roads) {
+    ctx.strokeStyle = `rgba(94,230,255,${.05 + w * .07})`; ctx.lineWidth = w * 2 * dpr;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  hubs.forEach((h, i) => {
+    const p = reduce ? .5 : (Math.sin(s * 2 + h.ph) + 1) / 2, R = (14 + h.now * .9 + p * 10) * dpr;
+    const grd = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, R * 2.4);
+    grd.addColorStop(0, i === sel ? "rgba(94,230,255,.55)" : "rgba(255,165,58,.45)"); grd.addColorStop(1, "rgba(255,165,58,0)");
+    ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(h.x, h.y, R * 2.4, 0, 7); ctx.fill();
+    ctx.fillStyle = i === sel ? "#5ee6ff" : "#ffa53a"; ctx.beginPath(); ctx.arc(h.x, h.y, 4.5 * dpr, 0, 7); ctx.fill();
+    if (!reduce) { ctx.strokeStyle = `rgba(255,165,58,${1 - ((s + h.ph) % 2) / 2})`; ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath(); ctx.arc(h.x, h.y, ((s + h.ph) % 2) * 30 * dpr, 0, 7); ctx.stroke(); }
+  });
+  requestAnimationFrame(draw);
+}
+function pick(i) {
+  sel = i; const h = hubs[i];
+  document.getElementById("cname").textContent = h.n;
+  document.getElementById("cnow").textContent = h.now + " pers";
+  document.getElementById("cbat").textContent = h.bat + " %";
+  document.getElementById("clight").textContent = h.light;
+  document.getElementById("cmusic").textContent = h.song;
+}
+cv.addEventListener("pointerdown", e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * dpr, y = (e.clientY - r.top) * dpr;
+  let best = -1, bd = 1e12; hubs.forEach((h, i) => { const d = (h.x - x) ** 2 + (h.y - y) ** 2; if (d < bd) { bd = d; best = i; } });
+  if (bd < (60 * dpr) ** 2) pick(best);
+});
+addEventListener("resize", () => { build(); if (sel >= 0) pick(sel); });
+build(); pick(0); requestAnimationFrame(draw);
+setInterval(() => { hubs.forEach(h => { h.now = Math.max(0, h.now + Math.round(rnd(-2, 2))); }); if (sel >= 0) pick(sel); }, 2500);
+
+const hubsEl = document.getElementById("hubs"), sponsEl = document.getElementById("spons");
+const fmt = n => n.toLocaleString("sv-SE");
+function calc() {
+  const n = +hubsEl.value, sp = +sponsEl.value / 100;
+  document.getElementById("hubsOut").textContent = n;
+  document.getElementById("sponsOut").textContent = Math.round(sp * 100) + " %";
+  document.getElementById("rev").textContent = fmt(Math.round(n * 4900 * 12 + n * sp * 15000 * 12)) + " kr";
+  document.getElementById("charges").textContent = fmt(n * 400 * 365);
+}
+hubsEl.addEventListener("input", calc); sponsEl.addEventListener("input", calc); calc();
+</script>

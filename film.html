@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Leon × PULS – 3D-film</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@800&family=Archivo:wdth,wght@125,900&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: full-bleed WebGL stage, captions layered on top, a small control row pinned bottom-right */
+:root {
+  --ink: #06080f; --night: #0b0d1f; --glow: #7fd4ff; --hot: #ff6ad5;
+  --sodium: #ffa53a; --cyan: #5ee6ff; --text: #e9eaff; --mute: #9a9dcc;
+  --display: "Archivo", "Arial Black", sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--ink); color: var(--text); overflow: hidden; font-family: var(--body); }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.cap {
+  position: fixed; left: 0; right: 0; text-align: center; opacity: 0; pointer-events: none;
+  padding: 0 max(24px, env(safe-area-inset-left, 0px));
+  text-shadow: 0 2px 24px rgba(6, 8, 15, .9);
+}
+.low { bottom: calc(9vh + env(safe-area-inset-bottom, 0px)); }
+.mid { top: 50%; transform: translateY(-50%); }
+.eyebrow { font: 400 clamp(11px, 1.3vw, 15px)/1.4 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--cyan); }
+.line { font: 600 clamp(18px, 2.6vw, 34px)/1.3 var(--body); max-width: 30ch; margin: .4em auto 0; }
+.big { font: 900 clamp(56px, 12vw, 160px)/1 var(--display); font-stretch: 125%; color: var(--sodium); letter-spacing: .04em; }
+.small { font: 400 clamp(11px, 1.2vw, 14px)/1.4 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.controls {
+  position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex; gap: 8px; font: 400 12px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+}
+.controls button, .controls a {
+  background: rgba(20, 23, 58, .7); color: var(--text); border: 1px solid #262a5c; border-radius: 999px;
+  padding: 10px 14px; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; cursor: pointer;
+}
+.controls button:hover, .controls a:hover { border-color: var(--cyan); color: var(--cyan); }
+.rec .controls { display: none; }
+.scrim { position: fixed; inset: auto 0 0 0; height: 45vh; pointer-events: none; opacity: 0;
+  background: linear-gradient(to top, rgba(6, 8, 15, .92), rgba(6, 8, 15, 0)); }
+.dim { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(6, 8, 15, .9), rgba(6, 8, 15, .55)); }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="scrim" id="scrim"></div>
+<div class="dim" id="dim"></div>
+
+<div class="cap low" data-in="0.8" data-out="10.6"><p class="small">En 3D-film av Leon</p></div>
+<div class="cap low" data-in="14.6" data-out="18.2">
+  <p class="eyebrow">Affärsidé · infrastruktur för gatukultur</p>
+  <p class="line">Solcellsnav i skateparker, på basketplaner och där folk faktiskt hänger efter skolan.</p>
+</div>
+<div class="cap low" data-in="18.4" data-out="21.6">
+  <p class="eyebrow">Navet</p>
+  <p class="line">En stolpe. Sex saker staden saknar: ladda, ljus, ljud, live, trygg, data.</p>
+</div>
+<div class="cap low" data-in="21.8" data-out="24.6">
+  <p class="eyebrow">Affärsmodellen</p>
+  <p class="line">Kommunen och varumärket betalar. Användaren betalar inget.</p>
+</div>
+<div class="cap mid" data-in="25" data-out="99">
+  <p class="big">PULS</p>
+  <p class="small" style="margin-top:1.2em">Staden släcker ner kl. 21. Livet gör det inte.</p>
+  <p class="small" style="margin-top:.6em">Skiss av Leon · version 0.1</p>
+</div>
+
+<div class="controls">
+  <button id="replay" type="button">Spela igen</button>
+  <a href="puls-3d.mp4" download>Ladda ner MP4</a>
+</div>
+
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<script type="module">
+import * as THREE from "three";
+
+const RECORD = new URLSearchParams(location.search).has("record");
+if (RECORD) document.body.classList.add("rec");
+const DURATION = 28;
+const N = 7000;
+const GROUND = -25;
+
+// Seeded random numbers, so every play and every recorded frame look the same
+function rng(seed) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = rng(7);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const ease = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const smooth = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+
+await document.fonts.load('800 100px "Unbounded"').catch(() => {});
+
+// ---------- Renderer, scene, camera ----------
+const canvas = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: RECORD });
+renderer.setPixelRatio(RECORD ? 1 : Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06080f);
+scene.fog = new THREE.FogExp2(0x0b0d1f, 0.011);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  // Keep the words inside the frame on narrow screens
+  camera.fov = camera.aspect < 1 ? 50 + (1 - camera.aspect) * 40 : 50;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+// ---------- Particle shapes ----------
+const seeds = Array.from({ length: N }, () => ({ r: rand(), ph: rand() * 6.283, sw: (rand() - .5) * 22, sx: (rand() - .5) * 8, d: rand() * .35 }));
+
+function textShape(word) {
+  const W = 1600, H = 400, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  let fs = 300;
+  const font = () => `800 ${fs}px Unbounded, "Arial Black", sans-serif`;
+  g.font = font();
+  const w = g.measureText(word).width;
+  if (w > W - 100) { fs *= (W - 100) / w; g.font = font(); }
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(word, W / 2, H / 2);
+  const d = g.getImageData(0, 0, W, H).data, px = [];
+  let x0 = W, x1 = 0, y0 = H, y1 = 0;
+  for (let y = 0; y < H; y += 3) for (let x = 0; x < W; x += 3) if (d[(y * W + x) * 4 + 3] > 128) {
+    px.push(x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const s = Math.min(46 / (x1 - x0), 15 / (y1 - y0)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const count = px.length / 2, out = new Float32Array(N * 3), r = rng(word.length * 31 + 3);
+  const order = Array.from({ length: count }, (_, i) => i);
+  for (let i = count - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  for (let i = 0; i < N; i++) {
+    const k = i < count ? order[i] : Math.floor(r() * count);
+    const jit = i < count ? 0 : .12;
+    out[i * 3] = (px[k * 2] - cx) * s + (r() - .5) * jit;
+    out[i * 3 + 1] = -(px[k * 2 + 1] - cy) * s + (r() - .5) * jit;
+    out[i * 3 + 2] = (r() - .5) * 1.6;
+  }
+  return out;
+}
+function scatterShape() {
+  const out = new Float32Array(N * 3), r = rng(11);
+  for (let i = 0; i < N; i++) {
+    const a = r() * 6.283, b = Math.acos(2 * r() - 1), rad = 40 + r() * 60;
+    out[i * 3] = Math.sin(b) * Math.cos(a) * rad; out[i * 3 + 1] = Math.cos(b) * rad; out[i * 3 + 2] = Math.sin(b) * Math.sin(a) * rad - 30;
+  }
+  return out;
+}
+function skyShape() {
+  const out = new Float32Array(N * 3), r = rng(23);
+  for (let i = 0; i < N; i++) {
+    out[i * 3] = (r() - .5) * 220; out[i * 3 + 1] = GROUND + 28 + r() * 50; out[i * 3 + 2] = (r() - .5) * 220;
+  }
+  return out;
+}
+function palette(a, b) {
+  const ca = new THREE.Color(a), cb = new THREE.Color(b), out = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) { const c = ca.clone().lerp(cb, seeds[i].r); out.set([c.r, c.g, c.b], i * 3); }
+  return out;
+}
+const shapes = {
+  scatter: { p: scatterShape(), c: palette(0x2a3170, 0x7fd4ff) },
+  LEON: { p: textShape("LEON"), c: palette(0x7fd4ff, 0xff6ad5) },
+  MIN: { p: textShape("1 MIN"), c: palette(0xff6ad5, 0xffffff) },
+  TICK: { p: textShape("TICK TACK"), c: palette(0x7fd4ff, 0xffffff) },
+  PULS: { p: textShape("PULS"), c: palette(0xffa53a, 0x5ee6ff) },
+  sky: { p: skyShape(), c: palette(0x3a4290, 0xcfe9ff) },
+};
+const keys = [
+  [0, "scatter"], [2.4, "LEON"], [4.6, "LEON"], [6, "MIN"], [7.4, "MIN"], [8.8, "TICK"],
+  [10.4, "TICK"], [12, "PULS"], [13.6, "PULS"], [16, "sky"], [DURATION, "sky"],
+];
+
+function dotTexture() {
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const g = c.getContext("2d"), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(255,255,255,1)"); grad.addColorStop(.25, "rgba(255,255,255,.8)"); grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(N * 3), pCol = new Float32Array(N * 3);
+pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+const pMat = new THREE.PointsMaterial({ size: .5, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const points = new THREE.Points(pGeo, pMat);
+points.frustumCulled = false;
+scene.add(points);
+
+function updateParticles(t) {
+  let k = 0;
+  while (k < keys.length - 2 && t >= keys[k + 1][0]) k++;
+  const [ta, sa] = keys[k], [tb, sb] = keys[k + 1];
+  const A = shapes[sa], B = shapes[sb], p = clamp((t - ta) / (tb - ta)), moving = sa !== sb;
+  for (let i = 0; i < N; i++) {
+    const s = seeds[i], j = i * 3;
+    const e = moving ? ease(clamp((p - s.d) / .65)) : 0, bulge = Math.sin(Math.PI * e);
+    pPos[j] = A.p[j] + (B.p[j] - A.p[j]) * e + bulge * s.sx + Math.sin(t * 1.3 + s.ph) * .07;
+    pPos[j + 1] = A.p[j + 1] + (B.p[j + 1] - A.p[j + 1]) * e + Math.cos(t * 1.7 + s.ph) * .07;
+    pPos[j + 2] = A.p[j + 2] + (B.p[j + 2] - A.p[j + 2]) * e + bulge * s.sw + Math.cos(t * 1.1 + s.ph) * .25;
+    for (let c = 0; c < 3; c++) pCol[j + c] = A.c[j + c] + (B.c[j + c] - A.c[j + c]) * e;
+  }
+  pGeo.attributes.position.needsUpdate = true;
+  pGeo.attributes.color.needsUpdate = true;
+}
+
+// ---------- Camera path ----------
+const introCam = (t) => new THREE.Vector3(Math.sin(t * .35) * 12, Math.sin(t * .27) * 3, 56);
+const T_FLY = 13.6;
+const camPath = new THREE.CatmullRomCurve3([
+  introCam(T_FLY), new THREE.Vector3(22, -8, 36), new THREE.Vector3(14, -19.5, 14), new THREE.Vector3(-6, -20.5, 2),
+  new THREE.Vector3(-26, -17, -16), new THREE.Vector3(-42, 4, 8), new THREE.Vector3(-8, 28, 58), new THREE.Vector3(0, 40, 70),
+]);
+const lookPath = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, 0, 0), new THREE.Vector3(6, -16, 0), new THREE.Vector3(0, -21, -8), new THREE.Vector3(-18, -21, -18),
+  new THREE.Vector3(-12, -22, 6), new THREE.Vector3(0, -25, 0), new THREE.Vector3(0, -25, 0), new THREE.Vector3(0, -20, 0),
+]);
+function updateCamera(t) {
+  if (t < T_FLY) { camera.position.copy(introCam(t)); camera.lookAt(0, 0, 0); return; }
+  const u = ease(clamp((t - T_FLY) / (DURATION - T_FLY)));
+  camera.position.copy(camPath.getPoint(u));
+  camera.lookAt(lookPath.getPoint(u));
+}
+
+// ---------- The city ----------
+scene.add(new THREE.HemisphereLight(0x5ee6ff, 0x0b0d1f, .5));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x0b0d1f, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = GROUND;
+scene.add(ground);
+const grid = new THREE.GridHelper(160, 20, 0x262a5c, 0x1a1d45);
+grid.position.y = GROUND + .02;
+scene.add(grid);
+
+const features = ["LADDA", "LJUS", "LJUD", "LIVE", "TRYGG", "DATA"];
+const hubSpots = [[-20, -16], [16, -22], [26, 10], [-8, 18], [4, -2], [-34, 4]];
+
+function windowTexture() {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 128;
+  const g = c.getContext("2d"), r = rng(5);
+  g.fillStyle = "#000"; g.fillRect(0, 0, 64, 128);
+  for (let y = 6; y < 124; y += 10) for (let x = 6; x < 60; x += 10) {
+    const v = r();
+    if (v > .55) { g.fillStyle = v > .85 ? "#ffa53a" : v > .7 ? "#5ee6ff" : "#3a3f80"; g.fillRect(x, y, 5, 6); }
+  }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+// Buildings stay out of the camera's low pass, out of the hub plazas, and out of the path the words take
+const pathSamples = camPath.getPoints(240);
+const blocks = [], br = rng(99);
+for (let gx = -8; gx < 8; gx++) for (let gz = -8; gz < 8; gz++) {
+  const x = gx * 8 + 4 + (br() - .5) * 1.5, z = gz * 8 + 4 + (br() - .5) * 1.5;
+  const h = 3 + Math.pow(br(), 2) * 24, w = 3.5 + br() * 2.5, dd = 3.5 + br() * 2.5;
+  if (hubSpots.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < 8)) continue;
+  if (pathSamples.some((p) => p.y < GROUND + h + 3 && Math.hypot(p.x - x, p.z - z) < 7)) continue;
+  blocks.push({ x, z, h, w, d: dd, delay: br() * .8 });
+}
+const bMat = new THREE.MeshStandardMaterial({ color: 0x1b1f4a, roughness: .85, emissive: 0xffffff, emissiveMap: windowTexture(), emissiveIntensity: 0 });
+const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bMat, blocks.length);
+scene.add(city);
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v3 = new THREE.Vector3(), sc = new THREE.Vector3();
+
+function label(text) {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgba(20,23,58,.85)"; g.strokeStyle = "#5ee6ff"; g.lineWidth = 4;
+  g.beginPath(); g.roundRect(8, 16, 496, 96, 48); g.fill(); g.stroke();
+  g.fillStyle = "#e9eaff"; g.font = '900 64px Archivo, "Arial Black", sans-serif'; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, 256, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
+  sp.scale.set(8, 2, 1);
+  return sp;
+}
+const hubs = hubSpots.map(([x, z], i) => {
+  const grp = new THREE.Group(); grp.position.set(x, GROUND, z);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.25, .35, 6, 16), new THREE.MeshStandardMaterial({ color: 0x14173a, emissive: 0x5ee6ff, emissiveIntensity: .6 }));
+  pole.position.y = 3;
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(3.2, .15, 2), new THREE.MeshStandardMaterial({ color: 0x14173a, emissive: 0x2a3170, emissiveIntensity: 1 }));
+  panel.position.y = 6.2; panel.rotation.x = -.35;
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(.55, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffa53a }));
+  lamp.position.y = 5.3;
+  const light = new THREE.PointLight(0xffa53a, 0, 30, 1.2); light.position.y = 5;
+  const rings = [0, .5].map(() => {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.92, 1, 64), new THREE.MeshBasicMaterial({ color: 0x5ee6ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = .06; grp.add(ring);
+    return ring;
+  });
+  const tag = label(features[i]); tag.position.y = 9.5;
+  grp.add(pole, panel, lamp, light, tag);
+  scene.add(grp);
+  return { grp, light, rings, tag, delay: i * .25 };
+});
+
+function updateCity(t) {
+  const grow = (d) => ease(clamp((t - 13.4 - d) / 2));
+  blocks.forEach((b, i) => {
+    const g = Math.max(grow(b.delay), .0001);
+    v3.set(b.x, GROUND + (b.h * g) / 2, b.z); sc.set(b.w, b.h * g, b.d);
+    city.setMatrixAt(i, m4.compose(v3, q, sc));
+  });
+  city.instanceMatrix.needsUpdate = true;
+  bMat.emissiveIntensity = smooth(14.5, 17, t) * 1.1;
+  grid.visible = city.visible = ground.visible = t > 13.3;
+  hubs.forEach((h, i) => {
+    const on = grow(.6 + h.delay);
+    h.grp.scale.setScalar(Math.max(on, .0001)); h.grp.visible = on > 0.001;
+    h.light.intensity = on * 40 * (1 + .15 * Math.sin(t * 4 + i));
+    h.rings.forEach((r, k) => {
+      const ph = ((t * .6 + k * .5 + i * .17) % 1);
+      r.scale.setScalar(1 + ph * 9); r.material.opacity = (1 - ph) * .8 * on;
+    });
+    h.tag.material.opacity = smooth(18.4 + i * .3, 19 + i * .3, t);
+  });
+}
+
+// ---------- Captions ----------
+const caps = [...document.querySelectorAll(".cap")].map((el) => ({ el, a: +el.dataset.in, b: +el.dataset.out }));
+const scrim = document.getElementById("scrim"), dim = document.getElementById("dim");
+function updateCaptions(t) {
+  scrim.style.opacity = (smooth(14, 15, t) * (1 - smooth(24.4, 25, t))).toFixed(3);
+  dim.style.opacity = smooth(24.4, 25.4, t).toFixed(3);
+  for (const c of caps) {
+    const o = smooth(c.a, c.a + .5, t) * (1 - smooth(c.b - .5, c.b, t));
+    c.el.style.opacity = o.toFixed(3);
+    c.el.style.translate = `0 ${((1 - o) * 12).toFixed(1)}px`;
+  }
+}
+
+function renderAt(t) {
+  updateParticles(t); updateCamera(t); updateCity(t); updateCaptions(t);
+  renderer.render(scene, camera);
+}
+
+// ---------- Playback ----------
+if (RECORD) {
+  window.renderAt = renderAt;
+  window.FILM_DURATION = DURATION;
+  window.filmReady = true;
+} else {
+  let start = performance.now();
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById("replay").onclick = () => { start = performance.now(); if (reduce) loop(); };
+  function loop() {
+    const t = (performance.now() - start) / 1000;
+    renderAt(Math.min(t, DURATION));
+    if (t < DURATION + 3) requestAnimationFrame(loop);
+    else { start = performance.now(); requestAnimationFrame(loop); }
+  }
+  if (reduce) renderAt(20); else loop();
+}
+</script>
+</body>
+</html>

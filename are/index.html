@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Åre skidspel</title>
-<meta name="claude:search" content="Ett 3D-skidspel i webbläsaren på en fjällsluttning byggd av riktig höjddata. Man väljer en backe, åker utför med carving, hopp och hukning, tar liftar upp igen och kör på tid. Snöiga granskogar, liftar, pistmarkeringar och en karta med alla nedfarter. Liknar klassiska alpina skidspel och skidsimulatorer.">
+<meta name="claude:search" content="Ett 3D-skidspel i webbläsaren på en fjällsluttning byggd av riktig höjddata och satellitdata över skog och bebyggelse. Man väljer en backe, åker utför med carving, hopp och hukning, tar liftar upp igen och kör på tid. Snöiga granar och fjällbjörkar, hus med fönster och snötak, liftar och en snowpark med hopp, rails och halfpipe där man gör volter, spins och grabs för poäng. Liknar klassiska alpina skidspel och freestyle-spel.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Barlow:wght@400;600&display=swap">
 <style>
 /*
@@ -22,9 +22,11 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-acti
 #hud{position:fixed;inset:0;pointer-events:none;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 #chip{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;align-items:stretch;background:var(--glass);border-radius:6px;overflow:hidden;backdrop-filter:blur(6px)}
 #chip .dot{width:10px}
-#chip .txt{padding:6px 12px 6px 10px}
+#chip{max-width:calc(100% - 220px)}
+#chip .txt{padding:6px 12px 6px 10px;min-width:0}
 #runName{font:700 20px/1.1 "Barlow Condensed",sans-serif;letter-spacing:.02em}
 #runSub{font-size:13px;opacity:.8}
+#score{position:absolute;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 62px);background:#f08a1c;color:#0b1f3a;border-radius:6px;padding:4px 10px;font:800 18px/1.2 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;display:none}
 #timer{font:800 30px/1 "Barlow Condensed",sans-serif;padding:8px 12px;background:var(--red);display:none;font-variant-numeric:tabular-nums}
 #mini{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:168px;height:168px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 4px 18px rgba(0,0,0,.3);pointer-events:auto;cursor:pointer}
 #speed{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));text-shadow:0 2px 10px rgba(0,0,0,.45)}
@@ -65,10 +67,19 @@ h1 span{color:var(--red)}
 .runs .n{font:700 20px/1.1 "Barlow Condensed",sans-serif}
 .runs .m{font-size:13px;opacity:.75;white-space:nowrap;text-align:right}
 h2{font:700 15px/1.2 Barlow,sans-serif;margin:18px 0 8px;opacity:.8}
+.park{width:100%;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:rgba(240,138,28,.16);border:1px solid rgba(240,138,28,.6);color:#fff;border-radius:8px;padding:9px 12px;min-height:48px;cursor:pointer;font:inherit;margin-top:6px}
+.park:hover,.park:focus-visible{background:rgba(240,138,28,.3);outline:2px solid #fff;outline-offset:1px}
+.park i{width:16px;height:16px;border-radius:50%;display:block;background:#f08a1c;border:1.5px solid rgba(255,255,255,.75)}
+.park .n{font:700 20px/1.1 "Barlow Condensed",sans-serif}
+.park .m{font-size:13px;opacity:.8;white-space:nowrap}
+#qual{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:14px;font-size:14px}
+#qual span{opacity:.8;margin-right:4px}
+#qual button{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:20px;padding:6px 14px;min-height:36px;font:600 14px Barlow,sans-serif;cursor:pointer}
+#qual button.on{background:#fff;color:var(--ink);border-color:#fff}
 .ctrl{font-size:14px;opacity:.85;margin:14px 0 0;line-height:1.7}
 .ctrl b{display:inline-block;background:rgba(255,255,255,.9);color:var(--ink);border-radius:3px;padding:0 5px;font-weight:600;font-size:13px}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--night);font:700 22px "Barlow Condensed",sans-serif;letter-spacing:.04em;z-index:5}
-@media(max-width:600px){#mini{width:116px;height:116px}#menuBtn{top:calc(max(12px,env(safe-area-inset-top)) + 124px)}#toast{top:30%}#spd{font-size:52px}}
+@media(max-width:600px){#chip{max-width:calc(100% - 150px)}#runSub{font-size:12px}#mini{width:116px;height:116px}#menuBtn{top:calc(max(12px,env(safe-area-inset-top)) + 124px)}#toast{top:30%}#spd{font-size:52px}}
 #err{position:fixed;left:12px;bottom:12px;right:12px;color:#fff;background:#a01;padding:10px;border-radius:6px;display:none;z-index:9}
 </style>
 </head>
@@ -77,12 +88,13 @@ h2{font:700 15px/1.2 Barlow,sans-serif;margin:18px 0 8px;opacity:.8}
 <canvas id="gl"></canvas>
 <div id="hud">
   <div id="chip"><div class="dot" id="chipDot" style="background:#888"></div><div class="txt"><div id="runName">Åreskutan</div><div id="runSub">Fri åkning</div></div><div id="timer">0:00.0</div></div>
+  <div id="score"></div>
   <canvas id="mini" width="336" height="336" title="Öppna kartan"></canvas>
   <button id="menuBtn">Karta &amp; backar</button>
   <div id="speed"><div id="spd">0<small>km/h</small></div><div id="alt">— m ö.h.</div></div>
   <div id="toast"></div>
   <div id="prompt"></div>
-  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b></div>
+  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>I luften: volt <b>↑</b><b>↓</b> &nbsp; spin <b>←</b><b>→</b> &nbsp; grab <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b></div>
   <div id="touch"><div id="stick"><div id="stickKnob"></div></div>
     <div id="btns"><button id="bLift">LIFT</button><button id="bJump">HOPP</button><button id="bTuck">HUKA</button><button id="bBrake">BROMS</button></div></div>
 </div>
@@ -90,18 +102,20 @@ h2{font:700 15px/1.2 Barlow,sans-serif;margin:18px 0 8px;opacity:.8}
   <div class="board">
     <div>
       <div id="mapWrap"><canvas id="bigmap" width="1024" height="1024"></canvas></div>
-      <p class="mapnote">Terrängen är riktig höjddata över Åreskutan och Åresjön. Backarnas och liftarnas lägen är ungefärliga. Klicka var som helst på kartan för att börja åka där.</p>
+      <p class="mapnote">Terrängen är riktig höjddata över Åreskutan och Åresjön, och skog, sjöar och hus kommer från satellitkartan ESA WorldCover. Backarnas och liftarnas lägen är ungefärliga och snowparken är påhittad. Klicka var som helst på kartan för att börja åka där.</p>
     </div>
     <div>
       <h1>Å<span>re</span></h1>
       <p class="lede">Välj en nedfart. Du startar på toppen av backen och klockan går tills du passerar målet. Ta liftarna tillbaka upp och slå ditt eget rekord.</p>
+      <button class="park" style="margin:0 0 10px" id="parkBtn"><i></i><span class="n">Snowpark</span><span class="m">3 hopp · box &amp; rails · halfpipe</span></button>
       <ul class="runs" id="runList"></ul>
-      <p class="ctrl">Dator: <b>←</b> <b>→</b> svänga, <b>↑</b> hukning, <b>↓</b> broms, <b>Space</b> hopp, <b>E</b> lift, <b>R</b> tillbaka, <b>C</b> kamera, <b>M</b> karta.<br>Mobil: dra med vänster tumme för att svänga, knappar till höger.</p>
+      <div id="qual"><span>Grafik</span><button data-q="high">Hög</button><button data-q="medium">Mellan</button><button data-q="low">Låg</button></div>
+      <p class="ctrl">Dator: <b>←</b> <b>→</b> svänga, <b>↑</b> hukning, <b>↓</b> broms, <b>Space</b> hopp, <b>E</b> lift, <b>R</b> tillbaka, <b>C</b> kamera, <b>M</b> karta.<br>I luften: <b>↑</b> framåtvolt, <b>↓</b> bakåtvolt, <b>←</b> <b>→</b> spin, håll <b>Space</b> för grab. Landa med skidorna nedåt.<br>Mobil: dra med vänster tumme för att svänga, knappar till höger. I luften gör HUKA och BROMS volter.</p>
     </div>
   </div>
 </div>
 <div id="err"></div>
-<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
-<script src="game.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="game.js"></script>
 </body>
 </html>

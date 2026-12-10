@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Åre skidspel</title>
+<meta name="claude:search" content="Ett 3D-skidspel i webbläsaren på en fjällsluttning byggd av riktig höjddata. Man väljer en backe, åker utför med carving, hopp och hukning, tar liftar upp igen och kör på tid. Snöiga granskogar, liftar, pistmarkeringar och en karta med alla nedfarter. Liknar klassiska alpina skidspel och skidsimulatorer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Barlow:wght@400;600&display=swap">
+<style>
+/*
+VOICE: crisp alpine race day, a bit of World Cup broadcast graphics.
+IDEA: the mountain itself, framed like a TV ski-race timing overlay and a trail-map board at the lift.
+PICTURE: full-screen live 3D mountain; a hand-made trail map with real hillshade in the menu.
+COLOUR and TYPE: snow white, deep fjäll-night blue #0b1f3a, race red #e03a2f; Barlow Condensed for timing, Barlow for text.
+LAYOUT: 3D fills the screen; timing chip top-left, minimap top-right, speed bottom-left, touch controls bottom.
+*/
+:root{--night:#0b1f3a;--snow:#f4f8fc;--red:#e03a2f;--ink:#0b1f3a;--glass:rgba(11,31,58,.72);color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#9cc3e6;font:16px/1.45 Barlow,system-ui,sans-serif;color:var(--snow);-webkit-user-select:none;user-select:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.cond{font-family:"Barlow Condensed","Arial Narrow",sans-serif}
+#hud{position:fixed;inset:0;pointer-events:none;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+#chip{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;align-items:stretch;background:var(--glass);border-radius:6px;overflow:hidden;backdrop-filter:blur(6px)}
+#chip .dot{width:10px}
+#chip .txt{padding:6px 12px 6px 10px}
+#runName{font:700 20px/1.1 "Barlow Condensed",sans-serif;letter-spacing:.02em}
+#runSub{font-size:13px;opacity:.8}
+#timer{font:800 30px/1 "Barlow Condensed",sans-serif;padding:8px 12px;background:var(--red);display:none;font-variant-numeric:tabular-nums}
+#mini{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:168px;height:168px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 4px 18px rgba(0,0,0,.3);pointer-events:auto;cursor:pointer}
+#speed{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));text-shadow:0 2px 10px rgba(0,0,0,.45)}
+#spd{font:800 64px/0.9 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+#spd small{font-size:22px;font-weight:700;margin-left:4px}
+#alt{font:600 17px/1.2 "Barlow Condensed",sans-serif;opacity:.95}
+#toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);text-align:center;font:800 clamp(28px,6vw,52px)/1.05 "Barlow Condensed",sans-serif;text-shadow:0 3px 16px rgba(0,0,0,.45);opacity:0;transition:opacity .25s;white-space:nowrap}
+#toast small{display:block;font-size:.45em;font-weight:600;opacity:.9}
+#prompt{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:var(--glass);padding:8px 16px;border-radius:30px;font-weight:600;display:none;white-space:nowrap}
+#prompt b{background:var(--snow);color:var(--ink);border-radius:4px;padding:0 6px;margin-right:6px}
+#keys{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));font-size:13px;text-align:right;opacity:.85;text-shadow:0 1px 6px rgba(0,0,0,.5)}
+#keys b{display:inline-block;min-width:20px;text-align:center;background:rgba(255,255,255,.88);color:var(--ink);border-radius:3px;padding:0 4px;margin-left:3px;font-weight:600}
+#touch{display:none}
+.coarse #keys{display:none}
+.coarse #touch{display:block}
+#stick{position:fixed;left:0;bottom:0;width:55%;height:46%;pointer-events:auto;touch-action:none}
+#stickKnob{position:absolute;width:74px;height:74px;margin:-37px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(255,255,255,.18);display:none}
+#btns{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(2,68px);gap:10px;pointer-events:auto}
+#btns button{width:68px;height:68px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:rgba(11,31,58,.55);color:#fff;font:700 15px "Barlow Condensed",sans-serif;touch-action:none}
+#btns button.on{background:var(--red)}
+#bLift{display:none}
+#menuBtn{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 178px);pointer-events:auto;background:var(--glass);color:#fff;border:0;border-radius:20px;padding:8px 14px;font:700 15px "Barlow Condensed",sans-serif;min-height:40px;cursor:pointer}
+/* menu: the lift-station trail map board */
+#menu{position:fixed;inset:0;background:linear-gradient(180deg,rgba(11,31,58,.92),rgba(11,31,58,.97));display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));overflow:auto}
+#menu.hide{display:none}
+.board{width:min(1180px,100%);display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;align-items:start;margin:auto}
+@media(max-width:760px){.board{grid-template-columns:minmax(0,1fr);gap:16px}}
+h1{font:800 clamp(52px,9vw,96px)/.9 "Barlow Condensed",sans-serif;margin:0;letter-spacing:-.01em}
+h1 span{color:var(--red)}
+.lede{margin:8px 0 16px;max-width:52ch;opacity:.9}
+#mapWrap{position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:#dfe9f2;box-shadow:0 10px 40px rgba(0,0,0,.4);cursor:crosshair}
+#bigmap{width:100%;height:100%;display:block}
+.mapnote{font-size:13px;opacity:.75;margin-top:8px}
+.runs{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:0;padding:0;list-style:none}
+.runs button{width:100%;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:9px 12px;min-height:48px;cursor:pointer;font:inherit}
+.runs button:hover,.runs button:focus-visible{background:rgba(255,255,255,.16);outline:2px solid #fff;outline-offset:1px}
+.runs i{width:16px;height:16px;border-radius:3px;display:block;border:1.5px solid rgba(255,255,255,.75)}
+.runs .n{font:700 20px/1.1 "Barlow Condensed",sans-serif}
+.runs .m{font-size:13px;opacity:.75;white-space:nowrap;text-align:right}
+h2{font:700 15px/1.2 Barlow,sans-serif;margin:18px 0 8px;opacity:.8}
+.ctrl{font-size:14px;opacity:.85;margin:14px 0 0;line-height:1.7}
+.ctrl b{display:inline-block;background:rgba(255,255,255,.9);color:var(--ink);border-radius:3px;padding:0 5px;font-weight:600;font-size:13px}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--night);font:700 22px "Barlow Condensed",sans-serif;letter-spacing:.04em;z-index:5}
+@media(max-width:600px){#mini{width:116px;height:116px}#menuBtn{top:calc(max(12px,env(safe-area-inset-top)) + 124px)}#toast{top:30%}#spd{font-size:52px}}
+#err{position:fixed;left:12px;bottom:12px;right:12px;color:#fff;background:#a01;padding:10px;border-radius:6px;display:none;z-index:9}
+</style>
+</head>
+<body>
+<div id="load">Laddar Åreskutan …</div>
+<canvas id="gl"></canvas>
+<div id="hud">
+  <div id="chip"><div class="dot" id="chipDot" style="background:#888"></div><div class="txt"><div id="runName">Åreskutan</div><div id="runSub">Fri åkning</div></div><div id="timer">0:00.0</div></div>
+  <canvas id="mini" width="336" height="336" title="Öppna kartan"></canvas>
+  <button id="menuBtn">Karta &amp; backar</button>
+  <div id="speed"><div id="spd">0<small>km/h</small></div><div id="alt">— m ö.h.</div></div>
+  <div id="toast"></div>
+  <div id="prompt"></div>
+  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b></div>
+  <div id="touch"><div id="stick"><div id="stickKnob"></div></div>
+    <div id="btns"><button id="bLift">LIFT</button><button id="bJump">HOPP</button><button id="bTuck">HUKA</button><button id="bBrake">BROMS</button></div></div>
+</div>
+<div id="menu">
+  <div class="board">
+    <div>
+      <div id="mapWrap"><canvas id="bigmap" width="1024" height="1024"></canvas></div>
+      <p class="mapnote">Terrängen är riktig höjddata över Åreskutan och Åresjön. Backarnas och liftarnas lägen är ungefärliga. Klicka var som helst på kartan för att börja åka där.</p>
+    </div>
+    <div>
+      <h1>Å<span>re</span></h1>
+      <p class="lede">Välj en nedfart. Du startar på toppen av backen och klockan går tills du passerar målet. Ta liftarna tillbaka upp och slå ditt eget rekord.</p>
+      <ul class="runs" id="runList"></ul>
+      <p class="ctrl">Dator: <b>←</b> <b>→</b> svänga, <b>↑</b> hukning, <b>↓</b> broms, <b>Space</b> hopp, <b>E</b> lift, <b>R</b> tillbaka, <b>C</b> kamera, <b>M</b> karta.<br>Mobil: dra med vänster tumme för att svänga, knappar till höger.</p>
+    </div>
+  </div>
+</div>
+<div id="err"></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

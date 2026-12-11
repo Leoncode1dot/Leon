@@ -172,13 +172,15 @@ export function createUI(W) {
   // ================= Om datan =================
   function renderAbout() {
     const nEat = data.pois.filter(p => p.k === 'eat').length, nHot = data.pois.filter(p => p.k === 'hotel').length, nPyl = lifts.reduce((a, l) => a + l.pyl.length, 0);
-    const wOSM = RUNS.filter(r => r.width).length;
+    const wOSM = RUNS.filter(r => r.width).length, pe = data.meta.pisteEdges || {}, rMeas = RUNS.filter(r => r.em && /[123]/.test(r.em)).length;
+    const pct = v => (Math.round(v * 1000) / 10).toLocaleString('sv-SE');
     document.querySelector('[data-panel=about]').innerHTML = `<div class="wrap about">
       <h2>Vad är verkligt och vad är uppskattat</h2>
       <p>Spelvärlden täcker ${km(WX)} × ${km(WZ)} km, från Duved i väster till Björnen och Copperhill i öster, i skala 1:1. Allt nedan kommer från öppna källor som lästes in när spelet byggdes, inte i realtid.</p>
       <h3>Från verkliga data</h3><ul>
         <li><b>Terrängen:</b> Copernicus DEM GLO-30 (30 m), omsamplad till 15 m. Högsta punkt i modellen är 1 417 m, mot Åreskutans officiella 1 420 m. Åresjöns yta ligger på 372 m. Längre bort syns omgivande fjäll ut till 26 km.</li>
-        <li><b>Skog, sjöar, kalfjäll och bebyggelse:</b> ESA WorldCover 2021 (10 m upplösning).</li>
+        <li><b>Skog och trädhöjd:</b> Meta och WRI:s trädhöjdskarta (1 m upplösning). Andelen skog i varje 10 m-ruta är andelen av ytan med träd på minst 2 m, och träden i spelet får rutans uppmätta höjd (90:e percentilen). <b>Sjöar, kalfjäll och bebyggelse:</b> ESA WorldCover 2021 (10 m).</li>
+        <li><b>Backarnas kanter:</b> uppmätta där skogen tar vid, i profiler tvärs backen i trädhöjdskartan. ${rMeas} av ${RUNS.length} backar har uppmätta kanter på åtminstone en sträcka. ${pe.points ? pct(pe.bothMeasured / pe.points) + ' % av punkterna längs backarna har båda kanterna uppmätta' : ''}${pe.medianMeasuredWidth ? ', och där är medianbredden ' + pe.medianMeasuredWidth + ' m' : ''}. Bredden varierar alltså längs backen som i verkligheten.</li>
         <li><b>${lifts.length} liftar</b> med namn, nummer, typ och sträckning från OpenStreetMap. Kapacitet, platser per stol och åktid där de finns taggade. ${nPyl} stolplägen från OpenStreetMap.</li>
         <li><b>${RUNS.length} namngivna nedfarter</b> med svårighetsgrad, preparering och mittlinje från OpenStreetMap, plus ${data.links.length} namnlösa förbindelser. Fallhöjd och lutning är uträknade ur höjddata längs linjen.</li>
         <li><b>${fmtNum(data.buildings.length)} byggnader</b> med läge, storlek och riktning från OpenStreetMap och Microsofts byggnadsdata (via Overture Maps). Våningsantal där det är taggat.</li>
@@ -186,8 +188,10 @@ export function createUI(W) {
         <li><b>Snowparkens läge</b> (SkiStar Snow Park vid Bräckeliften) från OpenStreetMap.</li>
         <li><b>Solens bana:</b> uträknad för Åres latitud i mitten av mars. Bergens skuggor räknas fram ur höjddatan medan solen rör sig.</li></ul>
       <h3>Uppskattat eller påhittat</h3><ul>
-        <li>Backarnas bredd: ${wOSM ? 'taggad i OpenStreetMap för ' + wOSM + ' backar, annars ' : ''}uppskattad efter svårighetsgrad (26–38 m).</li>
-        <li>Husens höjd där våningar saknas, takform, färger och fönster. Enskilda träds lägen (slumpade inom skogen enligt WorldCover).</li>
+        <li>Backarnas bredd där ingen skog kantar dem (på kalfjället och i öppna partier): ${wOSM ? 'taggad i OpenStreetMap för ' + wOSM + ' backar, annars ' : ''}uppskattad efter svårighetsgrad (26–38 m). Den uppmätta kanten är där skogen börjar; den preparerade ytan kan i verkligheten vara något smalare.</li>
+        <li>Husens höjd där våningar saknas, takform, färger och fönster. Enskilda träds exakta lägen (slumpade inom skogen; tätheten och höjden följer trädhöjdskartan) och trädslaget (gran eller björk, uppskattat efter höjd över havet och trädhöjd).</li>
+        <li>Snöns ytstruktur: manchesterns räfflor (cirka 2,5 cm), pistmaskinens drag (cirka 6 m), andra åkares spår och vindpackad snö är typiska mönster, inte uppmätta.</li>
+        <li>Åkaren, kläderna och utrustningen är gjorda i koden. Ljuden är syntetiserade.</li>
         <li>Liftstolpar där OpenStreetMap saknar dem, stolparnas höjd, stationshusens utseende och liftvagnarnas form. Hastighet där åktid saknas (typvärden per lifttyp).</li>
         <li><b>Öppettider 08:30–16:30, vindstängningar, väder, andra åkare, liftköer och pistmaskiner</b> är spelets simulering. Spelet visar inte verklig driftstatus eller verkligt väder.</li>
         <li>Snowparkens hopp, rails och halfpipe är påhittade.</li>
@@ -195,6 +199,7 @@ export function createUI(W) {
       <h3>Källor och licenser</h3><ul>
         <li>Höjddata: Copernicus DEM GLO-30. © DLR e.V. 2010–2014 och © Airbus Defence and Space GmbH 2014–2018, tillhandahållet under COPERNICUS av Europeiska unionen och ESA.</li>
         <li>Marktäcke: © ESA WorldCover project 2021 / innehåller modifierade Copernicus Sentinel-data (2021) bearbetade av ESA WorldCover consortium. Licens CC BY 4.0.</li>
+        <li>Trädhöjd: Meta och World Resources Institute (WRI), High Resolution Canopy Height Maps (Tolan m.fl. 2024). Licens CC BY 4.0. Omsamplad till 1 m och 10 m.</li>
         <li>Liftar, backar, byggnader, vägar och platser: © OpenStreetMap contributors, licens ODbL 1.0, hämtat via Overture Maps Foundation (release 2026-11-18.0). Spelets kartfil (are.json) är en härledd databas och omfattas av ODbL.</li>
         <li>Platser (restauranger, hotell): Overture Maps Foundation, CDLA Permissive 2.0. Byggnader: även Microsoft ML Building Footprints (ODbL).</li>
         <li>3D-motor: three.js (MIT). Typsnitt: Barlow och Barlow Condensed (SIL Open Font License).</li></ul>
@@ -343,7 +348,7 @@ export function createUI(W) {
     const toS = (x, z) => [x * s + ox, z * s + oz];
     drawLabels(g, s, toS, mw, mh, {});
     if (W.started || true) { const [x, y] = toS(S.p.x, S.p.z); drawPlayer(g, x, y, S.yaw, 9); }
-    g.font = '500 11px Barlow,sans-serif'; g.textAlign = 'right'; g.textBaseline = 'bottom'; g.fillStyle = 'rgba(11,31,58,.75)'; g.fillText('© OpenStreetMap contributors · Copernicus DEM · ESA WorldCover', mw - 10, mh - 6);
+    g.font = '500 11px Barlow,sans-serif'; g.textAlign = 'right'; g.textBaseline = 'bottom'; g.fillStyle = 'rgba(11,31,58,.75)'; g.fillText('© OpenStreetMap contributors · Copernicus DEM · ESA WorldCover · Meta/WRI', mw - 10, mh - 6);
     // skalstock
     const target = 100 / s, steps = [50, 100, 200, 500, 1000, 2000, 5000]; const L = steps.find(v => v >= target * 0.8) || 5000, Lp = L * s;
     g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(mw - Lp - 22, mh - 44, Lp + 12, 22); g.fillStyle = '#0b1f3a'; g.fillRect(mw - Lp - 16, mh - 30, Lp, 3); g.font = '600 11px Barlow,sans-serif'; g.textAlign = 'center'; g.fillText(L >= 1000 ? L / 1000 + ' km' : L + ' m', mw - Lp / 2 - 16, mh - 31);
@@ -402,8 +407,9 @@ export function createUI(W) {
         <div class="acts"><button class="btn primary" data-a="here">Börja här</button><button class="btn" data-a="route">Rutt hit</button></div><p class="note2">Namn och läge: OpenStreetMap / Overture Maps.</p>`;
     } else if (c.k === 'pt') {
       const li = W.lidx(c.x, c.z), f = W.landPx[li], wat = W.landPx[li + 2] === 255, bu = W.landPx[li + 1], ro = W.landPx[li + 2];
-      const kind = wat ? 'Sjö (isbelagd)' : bu > 120 ? 'Bebyggelse' : f > 120 ? 'Skog' : ro > 120 ? 'Kalfjäll och sten' : 'Öppen terräng';
-      h += `<h2>${fmtNum(hLin(c.x, c.z))} m ö.h.</h2><div class="k">${kind} · enligt WorldCover</div>
+      const th = W.tradPx ? Math.round(W.tradPx[li] / 6) : 0;
+      const kind = wat ? 'Sjö (isbelagd)' : bu > 120 ? 'Bebyggelse' : f > 120 ? 'Skog' + (th >= 2 ? ', träden cirka ' + th + ' m' : '') : ro > 120 ? 'Kalfjäll och sten' : 'Öppen terräng';
+      h += `<h2>${fmtNum(hLin(c.x, c.z))} m ö.h.</h2><div class="k">${kind} · enligt ${f > 120 && !wat && bu <= 120 ? 'trädhöjdskartan' : 'WorldCover'}</div>
         <div class="acts" style="margin-top:10px"><button class="btn primary" data-a="here">Börja åka här</button><button class="btn" data-a="route">Rutt hit</button></div>`;
     } else if (c.k === 'route') {
       h += c.html;

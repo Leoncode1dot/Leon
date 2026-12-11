@@ -1,11 +1,16 @@
-// Åre skidspel — riktig höjddata (Terrarium DEM) och riktigt marktäcke (ESA WorldCover 2021).
-// Backarnas och liftarnas lägen är ungefärliga, snowparken är påhittad.
+// Åre skidspel. Terräng: Copernicus DEM GLO-30. Marktäcke: ESA WorldCover 2021.
+// Liftar, backar, byggnader, vägar och platser: OpenStreetMap och Overture Maps. Snowparkens hinder är påhittade.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createSky, NOISE_GLSL } from './sky.js';
+import { createAudio } from './audio.js';
+import { createProgress } from './progress.js';
+import { createCrowd } from './crowd.js';
+import { createUI } from './ui.js';
 
 const $ = s => document.querySelector(s);
 const errBox = $('#err');
@@ -14,8 +19,8 @@ addEventListener('error', e => showErr('Fel: ' + e.message));
 const coarse = matchMedia('(pointer: coarse)').matches;
 if (coarse) document.documentElement.classList.add('coarse');
 
-const COLORS = { green: '#2a9d48', blue: '#1f6fd1', red: '#d9302c', black: '#141414', park: '#f08a1c' };
-const LEVEL = { green: 'Grön', blue: 'Blå', red: 'Röd', black: 'Svart' };
+export const COLORS = { green: '#2a9d48', blue: '#1f6fd1', red: '#d9302c', black: '#141414', free: '#d99a00', park: '#f08a1c', link: '#8090a0' };
+export const LEVEL = { green: 'Grön', blue: 'Blå', red: 'Röd', black: 'Svart', free: 'Offpistled' };
 const G = 9.81, TAU = Math.PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -31,59 +36,62 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 const QUAL = {
-  high: { dpr: 2, msaa: 4, post: true, shadow: 4096, shadowR: 70, nearR: 560, farR: 2600, maxNear: 16000, maxFar: 70000, flakes: 1600, treeShadow: true },
-  medium: { dpr: 1.5, msaa: 2, post: true, shadow: 2048, shadowR: 55, nearR: 400, farR: 1700, maxNear: 9000, maxFar: 32000, flakes: 900, treeShadow: true },
-  low: { dpr: 1, msaa: 0, post: false, shadow: 1024, shadowR: 40, nearR: 260, farR: 1000, maxNear: 4000, maxFar: 12000, flakes: 400, treeShadow: false }
+  high: { dpr: 2, msaa: 4, post: true, shadow: 4096, shadowR: 70, nearR: 560, farR: 2600, maxNear: 16000, maxFar: 70000, flakes: 1600, treeShadow: true, sunRes: [974, 640], lod: [1500, 4200], crowd: 110 },
+  medium: { dpr: 1.5, msaa: 2, post: true, shadow: 2048, shadowR: 55, nearR: 400, farR: 1700, maxNear: 9000, maxFar: 32000, flakes: 900, treeShadow: true, sunRes: [730, 480], lod: [1000, 3000], crowd: 70 },
+  low: { dpr: 1, msaa: 0, post: false, shadow: 1024, shadowR: 40, nearR: 260, farR: 1000, maxNear: 4000, maxFar: 12000, flakes: 400, treeShadow: false, sunRes: [487, 320], lod: [650, 1900], crowd: 35 }
 };
 let qKey = store.get('are-q', coarse ? 'medium' : 'high'); if (!QUAL[qKey]) qKey = 'medium';
 const Q = QUAL[qKey];
-const best = store.get('are-best', {}) || {};
+const SET = Object.assign({ motion: true, time: 'auto', weather: 'auto', hints: true }, store.get('are3-set', {}) || {});
+const saveSet = () => store.set('are3-set', SET);
 
 const loadEl = $('#load');
 async function main() {
+  const T0 = performance.now(), marks = [], mark = n => marks.push(n + ' ' + Math.round(performance.now() - T0));
   const names = ['are.json', 'terrain.png', 'outer.png', 'land.png', 'light.png', 'outer_land.png', 'outer_light.png'];
   let got = 0;
-  const tick = () => { got++; loadEl.textContent = 'Laddar Åreskutan … ' + Math.round(got / names.length * 100) + ' %'; };
+  const tick = () => { got++; loadEl.firstChild.nodeValue = 'Laddar Åre … ' + Math.round(got / names.length * 100) + ' %'; };
   const fetchBmp = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); const b = await r.blob(); const bm = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); tick(); return bm; };
   const fontsReady = Promise.race([document.fonts ? document.fonts.load('800 70px "Barlow Condensed"').catch(() => 0) : 0, new Promise(r => setTimeout(r, 2000))]);
   const [data, bTer, bOut, bLand, bLight, bOLand, bOLight] = await Promise.all([
     fetch('are.json').then(r => r.json()).then(j => { tick(); return j; }),
     fetchBmp('terrain.png'), fetchBmp('outer.png'), fetchBmp('land.png'), fetchBmp('light.png'), fetchBmp('outer_land.png'), fetchBmp('outer_light.png')
   ]);
-  await fontsReady;
+  await fontsReady; mark('hämtat');
   const pixels = bm => { const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
   const linTex = t => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
   // marktäcke: R skog, G bebyggt, B berg, A vatten (B=255 i filen betyder vatten)
-  const landTexFrom = (px, w) => { const a = new Uint8Array(px.length); for (let i = 0; i < px.length; i += 4) { const wat = px[i + 2] === 255; a[i] = px[i]; a[i + 1] = px[i + 1]; a[i + 2] = wat ? 0 : px[i + 2]; a[i + 3] = wat ? 255 : 0; } return linTex(new THREE.DataTexture(a, w, w)); };
+  const landTexFrom = (px, w, h) => { const a = new Uint8Array(px.length); for (let i = 0; i < px.length; i += 4) { const wat = px[i + 2] === 255; a[i] = px[i]; a[i + 1] = px[i + 1]; a[i + 2] = wat ? 0 : px[i + 2]; a[i + 3] = wat ? 255 : 0; } return linTex(new THREE.DataTexture(a, w, h)); };
 
   // ================= höjder =================
   const M = data.meta, NX = M.nx, NZ = M.nz, SP = M.sp, WX = (NX - 1) * SP, WZ = (NZ - 1) * SP, LAKE = M.lake;
   const tp = pixels(bTer), HG = new Float32Array(NX * NZ);
-  for (let i = 0; i < NX * NZ; i++) HG[i] = M.base + (tp[i * 4] * 256 + tp[i * 4 + 1]) / M.scale;
+  for (let i = 0; i < NX * NZ; i++) HG[i] = Math.max(M.base + (tp[i * 4] * 256 + tp[i * 4 + 1]) / M.scale, LAKE);
   const OM = M.outer, op = pixels(bOut), OHG = new Float32Array(OM.n * OM.n);
   for (let i = 0; i < OM.n * OM.n; i++) OHG[i] = OM.base + (op[i * 4] * 256 + op[i * 4 + 1]) / OM.scale;
   const hv = (i, j) => HG[clamp(j, 0, NZ - 1) * NX + clamp(i, 0, NX - 1)];
-  function hLin(x, z) { const fx = clamp(x / SP, 0, NX - 1.001), fz = clamp(z / SP, 0, NZ - 1.001), i = fx | 0, j = fz | 0, tx = fx - i, tz = fz - j; return Math.max(LAKE, lerp(lerp(hv(i, j), hv(i + 1, j), tx), lerp(hv(i, j + 1), hv(i + 1, j + 1), tx), tz)); }
+  function hLin(x, z) { const fx = clamp(x / SP, 0, NX - 1.001), fz = clamp(z / SP, 0, NZ - 1.001), i = fx | 0, j = fz | 0, tx = fx - i, tz = fz - j; return lerp(lerp(hv(i, j), hv(i + 1, j), tx), lerp(hv(i, j + 1), hv(i + 1, j + 1), tx), tz); }
   const cr = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
   function hBase(x, z) { const fx = clamp(x / SP, 0, NX - 1.001), fz = clamp(z / SP, 0, NZ - 1.001), i = fx | 0, j = fz | 0, tx = fx - i, tz = fz - j; const r = k => cr(hv(i - 1, j + k), hv(i, j + k), hv(i + 1, j + k), hv(i + 2, j + k), tx); return Math.max(cr(r(-1), r(0), r(1), r(2), tz), LAKE); }
 
-  // ================= marktäcke & ljus (CPU) =================
-  const LW = bLand.width, landPx = pixels(bLand), lightPx = pixels(bLight);
-  const lidx = (x, z) => (clamp((z / WZ * LW) | 0, 0, LW - 1) * LW + clamp((x / WX * LW) | 0, 0, LW - 1)) * 4;
+  mark('höjder');
+  // ================= marktäcke & AO (CPU) =================
+  const LW = bLand.width, LH = bLand.height, landPx = pixels(bLand), aoPx = pixels(bLight), AW = bLight.width, AH = bLight.height;
+  const lidx = (x, z) => (clamp((z / WZ * LH) | 0, 0, LH - 1) * LW + clamp((x / WX * LW) | 0, 0, LW - 1)) * 4;
   const forestAt = (x, z) => landPx[lidx(x, z)] / 255, builtAt = (x, z) => landPx[lidx(x, z) + 1] / 255;
   const waterAt = (x, z) => landPx[lidx(x, z) + 2] === 255;
+  const aoAt = (x, z) => aoPx[(clamp((z / WZ * AH) | 0, 0, AH - 1) * AW + clamp((x / WX * AW) | 0, 0, AW - 1)) * 4] / 255;
 
-  // ================= snowpark =================
+  // ================= snowpark (läget från OSM, hindren påhittade) =================
   const PK = data.park, PO = PK.origin, PD = PK.dir, PR = [-PD[1], PD[0]], PL = PK.len, PH = PK.half;
   const toPark = (x, z) => { const dx = x - PO[0], dz = z - PO[1]; return [dx * PD[0] + dz * PD[1], dx * PR[0] + dz * PR[1]]; };
   const fromPark = (u, v) => [PO[0] + PD[0] * u + PR[0] * v, PO[1] + PD[1] * u + PR[1] * v];
-  // plan anpassat till sluttningen (preparerad park)
   let plane;
   { const s = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
     for (let u = 0; u <= PL; u += 10) for (let v = -PH; v <= PH; v += 6) { const [x, z] = fromPark(u, v), h = hBase(x, z), r = [1, u, v]; for (let i = 0; i < 3; i++) { b[i] += r[i] * h; for (let k = 0; k < 3; k++) s[i][k] += r[i] * r[k]; } }
     const det = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
     const D = det(s); plane = [0, 1, 2].map(c => det(s.map((row, i) => row.map((val, k) => k === c ? b[i] : val))) / D);
-    plane[2] = 0; } // parken är plan i sidled
+    plane[2] = 0; }
   const planeH = (u, v) => plane[0] + plane[1] * u + plane[2] * v;
   const KICKS = [
     { u: 70, v: -12, H: 1.25, L: 5, T: 4, W: 7 },
@@ -96,7 +104,7 @@ async function main() {
     { type: 'rail', u0: 122.7, u1: 136, v: 12, h0: 0.7, h1: 0.7, w: 0.65 },
     { type: 'rail', u0: 193.5, u1: 210, v: 12, h0: 1.0, h1: 0.35, w: 0.65 }
   ];
-  const PIPE = { u0: 300, u1: 470, v: 0, F: 4, R: 4.2 };
+  const PIPE = { u0: 300, u1: Math.min(470, PL - 40), v: 0, F: 4, R: 4.2 };
   PIPE.S = PIPE.R * Math.sin(80 * Math.PI / 180); PIPE.D = PIPE.R * (1 - Math.cos(80 * Math.PI / 180));
   const latFade = (dv, half, fade) => { const a = Math.abs(dv) - half; return a <= 0 ? 1 : a >= fade ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * a / fade); };
   function parkF(u, v) {
@@ -110,16 +118,10 @@ async function main() {
       else { const t = (s - k.L - 0.6 - k.T) / k.Ll; h = k.Ht * 0.5 * (1 + Math.cos(Math.PI * t)); lw = latFade(v - k.v, k.W / 2 + 3, 2.5); }
       f += h * lw;
     }
-    for (const r of RAMPS) {
-      const s = u - r.u; if (s < 0 || s > r.L + 0.8) continue;
-      const h = s <= r.L ? r.H * (s / r.L) ** 1.5 : r.H * (1 - (s - r.L) / 0.8);
-      f += h * latFade(v - r.v, 1.1, 0.8);
-    }
+    for (const r of RAMPS) { const s = u - r.u; if (s < 0 || s > r.L + 0.8) continue; const h = s <= r.L ? r.H * (s / r.L) ** 1.5 : r.H * (1 - (s - r.L) / 0.8); f += h * latFade(v - r.v, 1.1, 0.8); }
     if (u > PIPE.u0 && u < PIPE.u1) {
-      const m = smooth(PIPE.u0, PIPE.u0 + 22, u) * (1 - smooth(PIPE.u1 - 22, PIPE.u1, u));
-      const s = Math.abs(v - PIPE.v) - PIPE.F;
-      let g = 0;
-      if (s < 0) g = -PIPE.D; else if (s < PIPE.S) g = -PIPE.D + PIPE.R - Math.sqrt(PIPE.R * PIPE.R - s * s);
+      const m = smooth(PIPE.u0, PIPE.u0 + 22, u) * (1 - smooth(PIPE.u1 - 22, PIPE.u1, u)), s = Math.abs(v - PIPE.v) - PIPE.F;
+      let g = 0; if (s < 0) g = -PIPE.D; else if (s < PIPE.S) g = -PIPE.D + PIPE.R - Math.sqrt(PIPE.R * PIPE.R - s * s);
       f += g * m;
     }
     return f;
@@ -132,7 +134,6 @@ async function main() {
   }
   const _n = new THREE.Vector3();
   function normalAt(x, z, out = _n) { const d = 0.6; return out.set(hAt(x - d, z) - hAt(x + d, z), 2 * d, hAt(x, z - d) - hAt(x, z + d)).normalize(); }
-  // lutningen bakåt längs färdriktningen: hoppkanter jämnas inte ut innan man passerat dem
   function trailNormal(x, z, vx, vz, out) {
     const hs = Math.hypot(vx, vz); if (hs < 1) return normalAt(x, z, out);
     const dx = vx / hs, dz = vz / hs, rx = -dz, rz = dx, d = 0.35, hc = hAt(x, z);
@@ -142,22 +143,66 @@ async function main() {
   function downhillYaw(x, z) { const n = normalAt(x, z, new THREE.Vector3()); return Math.atan2(n.x, n.z); }
   const inPipe = (x, z) => { const [u, v] = toPark(x, z); return u > PIPE.u0 && u < PIPE.u1 && Math.abs(v - PIPE.v) < PIPE.F + PIPE.S + 1.5; };
 
-  // ================= pistmask (canvas) =================
-  const MW = 1024, CX = WX / MW, CZ = WZ / MW;
-  const pisteCv = document.createElement('canvas'); pisteCv.width = pisteCv.height = MW;
+  // ================= backar, liftar: förberedelse =================
+  const RUNS = data.runs, LINKS = data.links;
+  const runW = r => r.width ? clamp(r.width, 12, 70) : ({ green: 34, blue: 38, red: 36, black: 32, free: 26 }[r.color] || 30);
+  for (const r of RUNS) { r.cum = [0]; for (let k = 1; k < r.pts.length; k++) r.cum.push(r.cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1])); r.w2 = runW(r) / 2; }
+  for (const l of data.lifts) l.key = l.key || l.name;
+  // rutnät för snabb sökning av närmaste backe
+  const RC = 120, RGW = Math.ceil(WX / RC) + 1, RGH = Math.ceil(WZ / RC) + 1, rgrid = new Array(RGW * RGH);
+  RUNS.forEach((r, ri) => { for (let k = 0; k < r.pts.length - 1; k++) { const [x0, z0] = r.pts[k], [x1, z1] = r.pts[k + 1]; for (let j = Math.floor(Math.min(z0, z1) / RC); j <= Math.floor(Math.max(z0, z1) / RC); j++) for (let i = Math.floor(Math.min(x0, x1) / RC); i <= Math.floor(Math.max(x0, x1) / RC); i++) { const c = j * RGW + i; (rgrid[c] || (rgrid[c] = [])).push(ri, k); } } });
+  const nrOut = { r: null, d: 0, along: 0, k: 0, dirx: 0, dirz: 0 };
+  function nearestRun(x, z, maxD = 60) {
+    let bd = maxD, br = null; const ci = Math.floor(x / RC), cj = Math.floor(z / RC);
+    for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+      if (i < 0 || j < 0 || i >= RGW || j >= RGH) continue; const a = rgrid[j * RGW + i]; if (!a) continue;
+      for (let q = 0; q < a.length; q += 2) {
+        const r = RUNS[a[q]], k = a[q + 1], [x0, z0] = r.pts[k], [x1, z1] = r.pts[k + 1], dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz || 1;
+        const t = clamp(((x - x0) * dx + (z - z0) * dz) / L2, 0, 1), d = Math.hypot(x0 + dx * t - x, z0 + dz * t - z) - r.w2;
+        if (d < bd) { bd = d; br = r; nrOut.k = k; nrOut.along = r.cum[k] + Math.sqrt(L2) * t; const L = Math.sqrt(L2); nrOut.dirx = dx / L; nrOut.dirz = dz / L; }
+      }
+    }
+    nrOut.r = br; nrOut.d = bd; return br ? nrOut : null;
+  }
+
+  // alla backar som går genom en punkt (backar delar ofta sträckor i OpenStreetMap)
+  const raSeen = new Map();
+  function runsAt(x, z, tol, fn) {
+    raSeen.clear(); const ci = Math.floor(x / RC), cj = Math.floor(z / RC);
+    for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+      if (i < 0 || j < 0 || i >= RGW || j >= RGH) continue; const a = rgrid[j * RGW + i]; if (!a) continue;
+      for (let q = 0; q < a.length; q += 2) {
+        const r = RUNS[a[q]], k = a[q + 1], [x0, z0] = r.pts[k], [x1, z1] = r.pts[k + 1], dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz || 1, L = Math.sqrt(L2);
+        const t = clamp(((x - x0) * dx + (z - z0) * dz) / L2, 0, 1), d = Math.hypot(x0 + dx * t - x, z0 + dz * t - z) - r.w2;
+        if (d < tol && (!raSeen.has(r) || raSeen.get(r).d > d)) raSeen.set(r, { r, d, along: r.cum[k] + L * t, dirx: dx / L, dirz: dz / L });
+      }
+    }
+    raSeen.forEach(fn);
+  }
+  // ================= pist-, väg- och liftmask (canvas) =================
+  const MW = 2048, MH = Math.round(MW * WZ / WX), CX = WX / MW, CZ = WZ / MH;
+  const pisteCv = document.createElement('canvas'); pisteCv.width = MW; pisteCv.height = MH;
   const pg = pisteCv.getContext('2d', { willReadFrequently: true });
-  pg.fillStyle = '#000'; pg.fillRect(0, 0, MW, MW); pg.lineCap = pg.lineJoin = 'round';
-  const runW = r => r.color === 'green' ? 42 : r.color === 'black' ? 36 : 46;
+  pg.fillStyle = '#000'; pg.fillRect(0, 0, MW, MH); pg.lineCap = pg.lineJoin = 'round';
+  const DRAG = { 't-bar': 1, platter: 1, drag_lift: 1, magic_carpet: 1 };
   function strokePts(pts, w, col) { pg.strokeStyle = col; pg.lineWidth = w / CX; pg.beginPath(); pts.forEach((p, k) => k ? pg.lineTo(p[0] / CX, p[1] / CZ) : pg.moveTo(p[0] / CX, p[1] / CZ)); pg.stroke(); }
-  pg.globalCompositeOperation = 'lighter'; pg.filter = 'blur(1.5px)';
-  data.runs.forEach(r => strokePts(r.pts, runW(r), '#ff0000'));
-  data.lifts.forEach(l => strokePts([l.a, l.b], 24, '#0000ff'));
-  pg.fillStyle = '#ff0000'; pg.beginPath(); [[-8, -PH - 8], [PL + 8, -PH - 8], [PL + 8, PH + 8], [-8, PH + 8]].forEach(([u, v], k) => { const [x, z] = fromPark(u, v); k ? pg.lineTo(x / CX, z / CZ) : pg.moveTo(x / CX, z / CZ); }); pg.fill();
-  pg.filter = 'none'; pg.globalCompositeOperation = 'source-over';
-  const pd = pg.getImageData(0, 0, MW, MW).data;
-  const midx = (x, z) => (clamp((z / CZ) | 0, 0, MW - 1) * MW + clamp((x / CX) | 0, 0, MW - 1)) * 4;
-  const pisteAt = (x, z) => pd[midx(x, z)] / 255, liftAt = (x, z) => pd[midx(x, z) + 2] / 255;
-  const pisteTex = new THREE.CanvasTexture(pisteCv); pisteTex.flipY = false; pisteTex.colorSpace = THREE.NoColorSpace;
+  pg.globalCompositeOperation = 'lighter';
+  RUNS.forEach(r => { if (r.groomed) { strokePts(r.pts, runW(r), '#ff0000'); (r.extra || []).forEach(e => strokePts(e, runW(r) * 0.85, '#ff0000')); } });
+  LINKS.forEach(l => { if (l.groomed) strokePts(l.pts, 22, '#ff0000'); });
+  pg.fillStyle = '#ff0000'; (data.pisteAreas || []).forEach(a => { pg.beginPath(); a.forEach((p, k) => k ? pg.lineTo(p[0] / CX, p[1] / CZ) : pg.moveTo(p[0] / CX, p[1] / CZ)); pg.fill(); });
+  pg.beginPath(); [[-8, -PH - 8], [PL + 8, -PH - 8], [PL + 8, PH + 8], [-8, PH + 8]].forEach(([u, v], k) => { const [x, z] = fromPark(u, v); k ? pg.lineTo(x / CX, z / CZ) : pg.moveTo(x / CX, z / CZ); }); pg.fill();
+  data.lifts.forEach(l => { if (DRAG[l.type]) strokePts(l.pts, 6, '#ff0000'); });
+  data.roads.forEach(r => strokePts(r.pts, r.w, r.t === 'rail' ? '#007f00' : '#00ff00'));
+  data.lifts.forEach(l => strokePts(l.pts, DRAG[l.type] ? 8 : l.type === 'funicular' ? 6 : 24, '#0000ff'));
+  pg.globalCompositeOperation = 'source-over';
+  { // en enda mjukning av hela masken (filter per linje är mycket långsamt i mjukvarurendering)
+    const tmpC = document.createElement('canvas'); tmpC.width = MW; tmpC.height = MH; const tg = tmpC.getContext('2d'); tg.drawImage(pisteCv, 0, 0);
+    pg.filter = 'blur(1.2px)'; pg.drawImage(tmpC, 0, 0); pg.filter = 'none'; }
+  const pd = pg.getImageData(0, 0, MW, MH).data;
+  const midx = (x, z) => (clamp((z / CZ) | 0, 0, MH - 1) * MW + clamp((x / CX) | 0, 0, MW - 1)) * 4;
+  const pisteAt = (x, z) => pd[midx(x, z)] / 255, roadAt = (x, z) => pd[midx(x, z) + 1] / 255, liftAt = (x, z) => pd[midx(x, z) + 2] / 255;
+  mark('pistmask');
+  const pisteTex = new THREE.CanvasTexture(pisteCv); pisteTex.flipY = false; pisteTex.colorSpace = THREE.NoColorSpace; pisteTex.anisotropy = 4;
 
   // ================= renderer & scen =================
   const canvas = $('#gl');
@@ -167,66 +212,23 @@ async function main() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  const SUN = new THREE.Vector3(...M.sun).normalize();
-  const HOR = new THREE.Color().setRGB(0.5, 0.62, 0.8);
-  scene.fog = new THREE.FogExp2(HOR.clone(), 0.000046);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.25, 90000);
-  const landTex = landTexFrom(landPx, LW), oLandTex = landTexFrom(pixels(bOLand), bOLand.width);
-  const lightTex = linTex(new THREE.Texture(bLight)), oLightTex = linTex(new THREE.Texture(bOLight));
+  const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const sky = createSky({ renderer, scene, Q, HG, NX, NZ, WX, WZ, OHG, OM, dotTex });
+  const sun = sky.sun;
+  const landTex = landTexFrom(landPx, LW, LH), oLandTex = landTexFrom(pixels(bOLand), bOLand.width, bOLand.height);
+  const aoTex = linTex(new THREE.Texture(bLight)), oAoTex = linTex(new THREE.Texture(bOLight));
   const black = new THREE.DataTexture(new Uint8Array(4), 1, 1); black.needsUpdate = true;
-  const U = { time: { value: 0 } };
+  const U = sky.U;
 
-  // ---------- himmel ----------
-  const NOISE_GLSL = `
-    float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
-    float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-      return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
-    float fbm3(vec2 p){ return vn(p)*0.5 + vn(p*2.03+7.1)*0.27 + vn(p*4.1+3.3)*0.15 + vn(p*8.3+1.7)*0.08; }`;
-  const skyMat = clouds => new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sun: { value: SUN }, time: U.time },
-    vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position = p.xyww; }',
-    fragmentShader: `varying vec3 vD; uniform vec3 sun; uniform float time; ${NOISE_GLSL}
-      void main(){ vec3 d = normalize(vD); float y = d.y; float sd = max(dot(d, sun), 0.);
-        vec3 zen = vec3(0.035,0.11,0.36), hor = vec3(0.5,0.62,0.8), warm = vec3(1.0,0.66,0.38);
-        float h = pow(clamp(y,0.,1.), 0.42);
-        vec3 c = mix(hor, zen, h);
-        c = mix(c, warm, pow(sd, 5.)*0.55*(1.-h));
-        c += vec3(1.0,0.82,0.6)*pow(sd, 48.)*0.55;
-        c += vec3(1.0,0.9,0.75)*smoothstep(0.99955,0.9998,sd)*40.;
-        ${clouds ? `if (y > 0.0) {
-          vec2 p = d.xz/(y+0.06)*1.3 + vec2(time*0.006, time*0.0025);
-          float cl = fbm3(p);
-          float cov = smoothstep(0.5, 0.78, cl) * smoothstep(0.0, 0.1, y);
-          float cir = smoothstep(0.55,0.8, fbm3(vec2(p.x*0.6, p.y*3.)*0.7+11.)) * 0.35 * smoothstep(0.05,0.3,y);
-          vec3 cc = mix(vec3(0.62,0.66,0.75), vec3(1.15,1.0,0.85), pow(sd,2.)*0.8+0.2);
-          c = mix(c, cc, clamp(cov*0.9 + cir, 0., 1.)); }` : ''}
-        if (y < 0.) c = mix(hor, hor*vec3(0.92,0.95,1.0), clamp(-y*3.,0.,1.));
-        gl_FragColor = vec4(c, 1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(80000, 48, 24), skyMat(true)); sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
-  { const pm = new THREE.PMREMGenerator(renderer), es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat(false)));
-    scene.environment = pm.fromScene(es, 0.04, 0.1, 200).texture; pm.dispose(); }
-
-  // ---------- ljus ----------
-  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.84, 0.66), 4.2);
-  sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow);
-  Object.assign(sun.shadow.camera, { left: -Q.shadowR, right: Q.shadowR, top: Q.shadowR, bottom: -Q.shadowR, near: 1, far: 900 });
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = Q.shadowR * 2 / Q.shadow * 3;
-  scene.add(sun, sun.target);
-  const hemi = new THREE.HemisphereLight(0xa9c4e8, 0xe8edf3, 0.3); scene.add(hemi);
-
-  // ---------- gemensam ljuspåverkan: bakade bergsskuggor ----------
-  const LIGHT_PARS = `uniform sampler2D lightTex; uniform vec4 tb;`;
-  function bakedLight(sh, tex, bounds, aoAmt) {
-    sh.uniforms.lightTex = { value: tex }; sh.uniforms.tb = { value: bounds };
+  // ---------- gemensam ljuspåverkan: bergsskuggor (beräknas löpande) och bakad AO ----------
+  const LIGHT_PARS = `uniform sampler2D sunVis; uniform sampler2D aoTex; uniform vec4 tb; uniform float nightF;`;
+  const innerB = new THREE.Vector4(0, 0, WX, WZ), outerB = new THREE.Vector4(OM.x0, OM.z0, (OM.n - 1) * OM.sp, (OM.n - 1) * OM.sp);
+  function bakedLight(sh, outer, aoAmt) {
+    sh.uniforms.sunVis = outer ? U.sunVisO : U.sunVis; sh.uniforms.aoTex = { value: outer ? oAoTex : aoTex }; sh.uniforms.tb = { value: outer ? outerB : innerB }; sh.uniforms.nightF = U.night;
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      { vec4 lt = texture2D(lightTex, (vWb.xz - tb.xy)/tb.zw);
-        float sv = lt.r; reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv;
-        float ao = mix(1.0, lt.g, ${aoAmt.toFixed(2)}); reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= ao; }`);
+      { vec2 luv = (vWb.xz - tb.xy)/tb.zw; float sv = texture2D(sunVis, luv).r; reflectedLight.directDiffuse *= sv; reflectedLight.directSpecular *= sv;
+        float ao = mix(1.0, texture2D(aoTex, luv).r, ${aoAmt.toFixed(2)}); reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= ao; }`);
   }
   const WPOS_V = `
     #ifdef USE_INSTANCING
@@ -234,12 +236,11 @@ async function main() {
     #else
       vWb = (modelMatrix * vec4(transformed,1.0)).xyz;
     #endif`;
-  const innerB = new THREE.Vector4(0, 0, WX, WZ), outerB = new THREE.Vector4(OM.x0, OM.z0, (OM.n - 1) * OM.sp, (OM.n - 1) * OM.sp);
   function lit(mat, key, aoAmt = 0.6, extra) {
     mat.onBeforeCompile = sh => {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWb;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + WPOS_V);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWb;\n' + LIGHT_PARS + NOISE_GLSL);
-      bakedLight(sh, lightTex, innerB, aoAmt);
+      bakedLight(sh, false, aoAmt);
       if (extra) extra(sh);
     };
     mat.customProgramCacheKey = () => key;
@@ -273,12 +274,13 @@ async function main() {
         #endif
         vec2 luv = (vWb.xz - tb.xy) / tb.zw;
         vec4 lc = texture2D(landTex, luv);
-        float pis = texture2D(pisteTex, vWb.xz / innerB.zw).r;
+        vec4 pm = texture2D(pisteTex, vWb.xz / innerB.zw);
+        float pis = pm.r, road = smoothstep(0.35, 0.7, pm.g);
         #ifdef OUTER
-          pis = 0.0;
+          pis = 0.0; road = 0.0;
         #endif
         #ifdef PATCH
-          pis = 1.0;
+          pis = 1.0; road = 0.0;
         #endif
         float water = smoothstep(0.45, 0.6, lc.a);
         float rockF = lc.b * (1.0 - water);
@@ -287,7 +289,7 @@ async function main() {
         float n1 = vn(vWb.xz*0.011), n2 = vn(vWb.xz*0.29), n3 = vn(vWb.xz*2.7);
         vec3 snow = vec3(0.9,0.925,0.97) * (0.955 + 0.045*n2) * (0.985 + 0.015*n3);
         vec2 fall = length(N.xz) > 0.01 ? normalize(N.xz) : vec2(0.,1.);
-        float cord = sin(dot(vWb.xz, vec2(-fall.y, fall.x))*14.0);
+        float cph = dot(vWb.xz, vec2(-fall.y, fall.x))*14.0; float cord = sin(cph) * (1.0 - smoothstep(0.12, 0.45, fwidth(cph)/6.2832));
         float nearF = 1.0 - smoothstep(4.0, 16.0, dist);
         vec3 groomed = vec3(0.94,0.955,0.985) * (1.0 - 0.04*cord*nearF);
         vec3 col = mix(snow, groomed, pis);
@@ -295,12 +297,15 @@ async function main() {
         float rockA = smoothstep(0.42, 0.66, slope + (n1-.5)*0.22 + (n2-.5)*0.08);
         rockA = max(rockA, rockF * smoothstep(0.35, 0.75, n1*0.6 + n3*0.4 + 0.15));
         rockA = max(rockA, alp * smoothstep(0.66, 0.82, n1*0.7 + n3*0.3) * 0.5);
-        rockA *= (1.0 - pis) * (1.0 - water);
+        rockA *= (1.0 - pis) * (1.0 - water) * (1.0 - road);
         vec3 rock = mix(vec3(0.05,0.045,0.042), vec3(0.16,0.15,0.14), n2) * (0.8 + 0.4*n3);
         col = mix(col, rock, rockA);
-        float fo = lc.r * (1.0 - pis) * (1.0 - water);
+        float fo = lc.r * (1.0 - pis) * (1.0 - water) * (1.0 - road);
         col *= mix(1.0, 0.84, fo);
-        col = mix(col, vec3(0.42,0.41,0.4)*(0.85+0.15*n3), lc.g * 0.45 * smoothstep(0.25, 0.75, n2 + lc.g*0.4) * (1.0 - pis));
+        col = mix(col, vec3(0.42,0.41,0.4)*(0.85+0.15*n3), lc.g * 0.4 * smoothstep(0.25, 0.75, n2 + lc.g*0.4) * (1.0 - pis) * (1.0 - road));
+        vec3 roadC = mix(vec3(0.5,0.48,0.46), vec3(0.68,0.68,0.69), smoothstep(0.3, 0.7, n3*0.5 + n2*0.5));
+        roadC *= 1.0 - 0.12*smoothstep(0.6, 1.0, sin(dot(vWb.xz, vec2(0.7,0.7))*3.0)) * nearF;
+        col = mix(col, roadC, road * (1.0 - water));
         vec3 forestFar = mix(mix(vec3(0.018,0.036,0.026), vec3(0.3,0.25,0.23), smoothstep(560., 800., vWb.y)), snow, 0.22 + 0.12*n2);
         #ifdef OUTER
           col = mix(col, forestFar, fo * 0.95);
@@ -314,39 +319,74 @@ async function main() {
           col = mix(col, vec3(0.02,0.4,0.18), smoothstep(0.25, 0.6, vPaint.y) * 0.85);
         #endif
         diffuseColor.rgb = col;`)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.55, pis*0.7), 0.22, water);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(roughnessFactor, 0.55, pis*0.7), 0.9, road), 0.22, water);')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec2 q = vWb.xz*0.07; float a = vn(q), bx = vn(q+vec2(0.04,0.)), bz = vn(q+vec2(0.,0.04));
           vec2 q2 = vWb.xz*0.6; float c = vn(q2), cx2 = vn(q2+vec2(0.05,0.)), cz2 = vn(q2+vec2(0.,0.05));
-          vec3 pw = vec3(a-bx, 0., a-bz)*9.0*(1.0 - pis*0.7)*(1.0 - water)*(1.0 - smoothstep(600., 2500., dist)) + vec3(c-cx2, 0., c-cz2)*2.0*(1.0 - smoothstep(15.,60.,dist));
+          vec3 pw = vec3(a-bx, 0., a-bz)*9.0*(1.0 - pis*0.7)*(1.0 - road)*(1.0 - water)*(1.0 - smoothstep(600., 2500., dist)) + vec3(c-cx2, 0., c-cz2)*2.0*(1.0 - smoothstep(15.,60.,dist));
           normal = normalize(normal + (viewMatrix*vec4(pw,0.)).xyz); }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         { vec2 cell = floor(vWb.xz*5.0); float hh = h21(cell);
           vec3 vd = normalize(cameraPosition - vWb);
           float tw = pow(max(0., sin(hh*80.0 + dot(vd, vec3(31.,17.,23.)))), 60.0);
           float dotm = 1.0 - smoothstep(0.08, 0.16, length(fract(vWb.xz*5.0) - 0.5));
-          float svs = texture2D(lightTex, (vWb.xz - tb.xy)/tb.zw).r;
-          totalEmissiveRadiance += vec3(1.0,0.95,0.85) * tw * dotm * step(0.86, hh) * (1.0 - rockA) * (1.0 - smoothstep(8.,35.,dist)) * 1.6 * svs; }`);
-      bakedLight(sh, o.outer ? oLightTex : lightTex, o.outer ? outerB : innerB, 0.85);
+          float svs = texture2D(sunVis, (vWb.xz - tb.xy)/tb.zw).r * (1.0 - nightF);
+          totalEmissiveRadiance += vec3(1.0,0.95,0.85) * tw * dotm * step(0.86, hh) * (1.0 - rockA) * (1.0 - road) * (1.0 - smoothstep(8.,35.,dist)) * 1.6 * svs; }`);
+      bakedLight(sh, !!o.outer, 0.85);
     };
     m.customProgramCacheKey = () => 'terrain' + defs;
     return m;
   }
 
-  // ---------- inre terräng + kjol ----------
+  // ---------- inre terräng i rutor med detaljnivåer ----------
+  const tiles = []; let fineTile = null;
   {
-    const tg = new THREE.PlaneGeometry(WX, WZ, NX - 1, NZ - 1); tg.rotateX(-Math.PI / 2); tg.translate(WX / 2, 0, WZ / 2);
-    const p = tg.attributes.position; for (let k = 0; k < p.count; k++) p.setY(k, Math.max(HG[k], LAKE));
-    tg.computeVertexNormals();
-    const terrain = new THREE.Mesh(tg, terrainMat({ parkHole: true })); terrain.receiveShadow = true; scene.add(terrain);
-    const skirt = [], edge = [];
-    for (let i = 0; i < NX; i++) edge.push([i * SP, 0]); for (let j = 1; j < NZ; j++) edge.push([WX, j * SP]);
-    for (let i = NX - 2; i >= 0; i--) edge.push([i * SP, WZ]); for (let j = NZ - 2; j >= 0; j--) edge.push([0, j * SP]);
-    for (let k = 0; k < edge.length - 1; k++) { const [x0, z0] = edge[k], [x1, z1] = edge[k + 1], y0 = hLin(x0, z0), y1 = hLin(x1, z1); skirt.push(x0, y0, z0, x1, y1, z1, x1, y1 - 120, z1, x0, y0, z0, x1, y1 - 120, z1, x0, y0 - 120, z0); }
-    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(skirt, 3)); sg.computeVertexNormals();
-    const skm = terrainMat({}); skm.side = THREE.DoubleSide; scene.add(new THREE.Mesh(sg, skm));
+    const TS = 64, nrm = new Float32Array(NX * NZ * 3);
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const hx = hv(i - 1, j) - hv(i + 1, j), hz = hv(i, j - 1) - hv(i, j + 1), l = Math.hypot(hx, 2 * SP, hz), k = (j * NX + i) * 3; nrm[k] = hx / l; nrm[k + 1] = 2 * SP / l; nrm[k + 2] = hz / l; }
+    const mat = terrainMat({ parkHole: true });
+    function tileGeo(i0, j0, i1, j1, st) {
+      const is = [], js = []; for (let i = i0; i < i1; i += st) is.push(i); is.push(i1); for (let j = j0; j < j1; j += st) js.push(j); js.push(j1);
+      const nx = is.length, nz = js.length, edge = []; for (let c = 0; c < nx; c++) edge.push(c); for (let r = 1; r < nz; r++) edge.push(r * nx + nx - 1); for (let c = nx - 2; c >= 0; c--) edge.push((nz - 1) * nx + c); for (let r = nz - 2; r >= 0; r--) edge.push(r * nx);
+      const nv = nx * nz + edge.length, pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), idx = [];
+      let k = 0; for (const j of js) for (const i of is) { const g = j * NX + i; pos[k * 3] = i * SP; pos[k * 3 + 1] = HG[g]; pos[k * 3 + 2] = j * SP; nor.set(nrm.subarray(g * 3, g * 3 + 3), k * 3); k++; }
+      for (let r = 0; r < nz - 1; r++) for (let c = 0; c < nx - 1; c++) { const a = r * nx + c; idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1); }
+      const drop = 4 + st * 4;
+      edge.forEach((e, q) => { const s = nx * nz + q; pos[s * 3] = pos[e * 3]; pos[s * 3 + 1] = pos[e * 3 + 1] - drop; pos[s * 3 + 2] = pos[e * 3 + 2]; nor.set(nor.subarray(e * 3, e * 3 + 3), s * 3); });
+      for (let q = 0; q < edge.length - 1; q++) { const a = edge[q], b = edge[q + 1], c = nx * nz + q, d = nx * nz + q + 1; idx.push(a, c, b, b, c, d, a, b, c, b, d, c); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(idx); g.computeBoundingSphere(); return g;
+    }
+    for (let j0 = 0; j0 < NZ - 1; j0 += TS) for (let i0 = 0; i0 < NX - 1; i0 += TS) {
+      const i1 = Math.min(i0 + TS, NX - 1), j1 = Math.min(j0 + TS, NZ - 1);
+      const lods = [null, ...[1, 2, 4].map(st => { const m = new THREE.Mesh(tileGeo(i0, j0, i1, j1, st), mat); m.receiveShadow = st === 1; m.visible = false; m.matrixAutoUpdate = false; scene.add(m); return m; })];
+      tiles.push({ i0, j0, i1, j1, x0: i0 * SP, x1: i1 * SP, z0: j0 * SP, z1: j1 * SP, lods, cur: -1 });
+    }
+    // närmast spelaren: 7,5 m rutnät med samma mjuka (bikubiska) yta som fysiken använder, byggs först när det behövs
+    fineTile = t => {
+      const n = 2, d = SP / n, nx = (t.i1 - t.i0) * n + 1, nz = (t.j1 - t.j0) * n + 1, edge = [];
+      for (let c = 0; c < nx; c++) edge.push(c); for (let r = 1; r < nz; r++) edge.push(r * nx + nx - 1); for (let c = nx - 2; c >= 0; c--) edge.push((nz - 1) * nx + c); for (let r = nz - 2; r >= 0; r--) edge.push(r * nx);
+      const nv = nx * nz + edge.length, pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), idx = [];
+      let k = 0; for (let r = 0; r < nz; r++) for (let c = 0; c < nx; c++) { const x = t.x0 + c * d, z = t.z0 + r * d; pos[k * 3] = x; pos[k * 3 + 1] = hBase(x, z); pos[k * 3 + 2] = z; k++; }
+      for (let r = 0; r < nz; r++) for (let c = 0; c < nx; c++) { const q = r * nx + c, a = pos[(r * nx + Math.max(c - 1, 0)) * 3 + 1], b = pos[(r * nx + Math.min(c + 1, nx - 1)) * 3 + 1], e = pos[(Math.max(r - 1, 0) * nx + c) * 3 + 1], f2 = pos[(Math.min(r + 1, nz - 1) * nx + c) * 3 + 1];
+        const hx = (a - b) / ((Math.min(c + 1, nx - 1) - Math.max(c - 1, 0)) * d), hz = (e - f2) / ((Math.min(r + 1, nz - 1) - Math.max(r - 1, 0)) * d), l = Math.hypot(hx, 1, hz); nor[q * 3] = hx / l; nor[q * 3 + 1] = 1 / l; nor[q * 3 + 2] = hz / l; }
+      for (let r = 0; r < nz - 1; r++) for (let c = 0; c < nx - 1; c++) { const a = r * nx + c; idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1); }
+      edge.forEach((e, q) => { const sI = nx * nz + q; pos[sI * 3] = pos[e * 3]; pos[sI * 3 + 1] = pos[e * 3 + 1] - 3; pos[sI * 3 + 2] = pos[e * 3 + 2]; nor.set(nor.subarray(e * 3, e * 3 + 3), sI * 3); });
+      for (let q = 0; q < edge.length - 1; q++) { const a = edge[q], b = edge[q + 1], c = nx * nz + q, e2 = nx * nz + q + 1; idx.push(a, c, b, b, c, e2, a, b, c, b, e2, c); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(idx); g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.visible = false; scene.add(m); return m;
+    };
   }
-  // ---------- omgivande riktiga fjäll ----------
+  function updateTiles(cx, cz, all) {
+    let built = 0;
+    for (const t of tiles) {
+      const dx = Math.max(t.x0 - cx, 0, cx - t.x1), dz = Math.max(t.z0 - cz, 0, cz - t.z1), d = Math.hypot(dx, dz);
+      let l = d < 420 ? 0 : d < Q.lod[0] ? 1 : d < Q.lod[1] ? 2 : 3;
+      if (l === 0 && !t.lods[0]) { if (all || built < 1) { t.lods[0] = fineTile(t); built++; } else l = 1; }
+      if (l > 0 && t.lods[0] && d > 2500) { scene.remove(t.lods[0]); t.lods[0].geometry.dispose(); t.lods[0] = null; if (t.cur === 0) t.cur = -1; }
+      if (l !== t.cur) { if (t.cur >= 0 && t.lods[t.cur]) t.lods[t.cur].visible = false; t.lods[l].visible = true; t.cur = l; }
+    }
+  }
+  mark('terrängrutor');
+  // ---------- omgivande fjäll ----------
   {
     const n = OM.n, S = (n - 1) * OM.sp, og = new THREE.PlaneGeometry(S, S, n - 1, n - 1); og.rotateX(-Math.PI / 2); og.translate(OM.x0 + S / 2, 0, OM.z0 + S / 2);
     const p = og.attributes.position; for (let k = 0; k < p.count; k++) p.setY(k, OHG[k] - 1.5);
@@ -414,7 +454,7 @@ async function main() {
     const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = rng(5);
     g.lineCap = 'round';
     const br = (x, y, a, len, w, d) => { if (d > 7 || len < 3) return; const x2 = x + Math.sin(a) * len, y2 = y - Math.cos(a) * len;
-      g.strokeStyle = d < 2 ? 'rgba(112,94,80,1)' : 'rgba(104,84,76,' + (0.95 - d * 0.06) + ')'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
+      g.strokeStyle = d < 2 ? 'rgba(120,110,104,1)' : 'rgba(98,88,90,' + (0.95 - d * 0.06) + ')'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
       const n = d < 2 ? 3 : 2; for (let i = 0; i < n; i++) br(x2, y2, a + (r() - 0.5) * 1.3, len * (0.62 + r() * 0.2), w * 0.66, d + 1); };
     for (let i = 0; i < 5; i++) br(128 + (r() - 0.5) * 30, 250, (r() - 0.5) * 0.7, 60 + r() * 20, 4, 0);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
@@ -425,7 +465,7 @@ async function main() {
   const spruceN = mkInst(spruceGeo(true), treeMat, Q.maxNear, Q.treeShadow), birchN = mkInst(birchGeo(), treeMat, Math.ceil(Q.maxNear / 2), Q.treeShadow), crownN = mkInst(crownGeo(), crownMat, Math.ceil(Q.maxNear / 2), Q.treeShadow);
   const spruceF = mkInst(spruceGeo(false), treeMat, Q.maxFar, false);
   const birchFarGeo = new THREE.IcosahedronGeometry(0.27, 0); birchFarGeo.scale(1, 1.15, 1); birchFarGeo.translate(0, 0.55, 0);
-  const birchF = mkInst(paintGeo(birchFarGeo, () => [0.36, 0.3, 0.27]), treeMat, Math.ceil(Q.maxFar / 2), false);
+  const birchF = mkInst(paintGeo(birchFarGeo, () => [0.4, 0.37, 0.37]), treeMat, Math.ceil(Q.maxFar / 2), false);
   const CH = 200, chunkCache = new Map();
   function chunkTrees(ci, cj) {
     const key = ci + ',' + cj; if (chunkCache.has(key)) return chunkCache.get(key);
@@ -434,7 +474,7 @@ async function main() {
       const tx = x + r() * cell, tz = z + r() * cell, rr = r(), a = r(), b = r(), c = r();
       if (tx < 5 || tz < 5 || tx > WX - 5 || tz > WZ - 5) continue;
       let f = forestAt(tx, tz); if (f < 0.05) continue;
-      f *= clamp(1 - pisteAt(tx, tz) * 2.2, 0, 1) * clamp(1 - liftAt(tx, tz) * 2, 0, 1) * clamp(1 - builtAt(tx, tz) * 2.5, 0, 1);
+      f *= clamp(1 - pisteAt(tx, tz) * 2.2, 0, 1) * clamp(1 - liftAt(tx, tz) * 2, 0, 1) * clamp(1 - roadAt(tx, tz) * 2.5, 0, 1) * clamp(1 - builtAt(tx, tz) * 2.5, 0, 1);
       if (rr > f * 0.88) continue;
       const h = hLin(tx, tz), birch = c < clamp((h - 520) / 230, 0, 1) * 0.85 + 0.08;
       const sz = birch ? 3.6 + a * 3.8 * clamp((900 - h) / 260, 0.45, 1) : (8 + a * 12) * clamp((880 - h) / 300, 0.35, 1);
@@ -473,7 +513,10 @@ async function main() {
     return false;
   }
 
-  // ================= hus från satellitdata =================
+  mark('träd');
+  // ================= hus (fotavtryck från OSM / Overture) =================
+  const BC = 50, BGW = Math.ceil(WX / BC) + 1, bgrid = new Map(), bodies = [];
+  const addBody = (b) => { const r = Math.hypot(b.hw, b.hd); for (let j = Math.floor((b.z - r) / BC); j <= Math.floor((b.z + r) / BC); j++) for (let i = Math.floor((b.x - r) / BC); i <= Math.floor((b.x + r) / BC); i++) { const k = j * BGW + i; if (!bgrid.has(k)) bgrid.set(k, []); bgrid.get(k).push(b); } bodies.push(b); };
   {
     const B = data.buildings, n = B.length;
     const wallG = new THREE.BoxGeometry(1, 1, 1); wallG.translate(0, 0.5, 0);
@@ -499,17 +542,16 @@ async function main() {
               diffuseColor.rgb = vec3(0.85,0.85,0.83);
               if (abs(fx) < hw && fy > 0.86 && fy < 2.24) {
                 diffuseColor.rgb = vec3(0.025,0.032,0.045); glassF = 1.0;
-                float sI = floor(seed*97.0 + 0.5); litW = step(0.78, h21(vec2(ci*1.37 + sI*0.61 + 0.5, fl*2.11 + sI*0.29 + 0.5)));
+                float sI = floor(seed*97.0 + 0.5); litW = step(0.78 - nightF*0.35, h21(vec2(ci*1.37 + sI*0.61 + 0.5, fl*2.11 + sI*0.29 + 0.5)));
                 if (abs(fx) < 0.035 || abs(fy - 1.55) < 0.03) { diffuseColor.rgb = vec3(0.8); glassF = 0.0; }
               }
             }
           }
         }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.06, glassF);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0,0.62,0.3) * litW * glassF * 0.55;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0,0.62,0.3) * litW * glassF * (0.55 + nightF*2.2);');
     });
     const walls = new THREE.InstancedMesh(wallG, wallMat, n);
-    // tak: snötäckt sadeltak med mörk undersida
     const roofG = (() => {
       const P = [], C = [], tri = (a, b, c, col) => { P.push(...a, ...b, ...c); C.push(...col, ...col, ...col); };
       const sn = [0.92, 0.95, 1.0], dk = [0.05, 0.04, 0.035], t = 0.14, d = v => [v[0], v[1] - t, v[2]];
@@ -530,10 +572,9 @@ async function main() {
     const PAL = [['#4b3424', '#8a2b1f', '#2c2a28', '#5b6b78', '#8a6a48', '#e8e4da', '#8a2b1f'], ['#c8a04a', '#e6e2d6', '#8a2b1f', '#5a3d2b', '#b9b5ad', '#d6cfc0'], ['#ebe7de', '#d8cbb0', '#c9c6c0', '#4b3424', '#e9e3d3']];
     const col = new THREE.Color(); let nc = 0;
     B.forEach(([x, z, w, d, fl, kind, ang, seed], k) => {
-      if (d > w) { const t = w; w = d; d = t; ang += Math.PI / 2; } // nocken längs långsidan
       const ca = Math.cos(ang), sa = Math.sin(ang); let gmin = 1e9, gmax = -1e9;
       for (const [a, b] of [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5], [0, 0]]) { const lx = a * w, lz = b * d, h = hLin(x + lx * ca + lz * sa, z - lx * sa + lz * ca); gmin = Math.min(gmin, h); gmax = Math.max(gmax, h); }
-      const yb = gmin - 0.6, v0 = gmax - yb, wallH = v0 + 0.45 + fl * 2.9 + 0.3, roofH = d * (kind === 0 ? 0.42 : kind === 1 ? 0.32 : 0.22);
+      const yb = gmin - 0.6, v0 = gmax - yb, wallH = v0 + 0.45 + fl * 2.9 + 0.3, roofH = Math.min(d * (kind === 0 ? 0.42 : kind === 1 ? 0.32 : 0.22), 7);
       _q.setFromAxisAngle(_up, ang);
       walls.setMatrixAt(k, _m4.compose(_p.set(x, yb, z), _q, _s.set(w, wallH, d)));
       const pal = PAL[kind]; col.set(pal[seed % pal.length]); walls.setColorAt(k, col); gables.setColorAt(k, col);
@@ -541,92 +582,188 @@ async function main() {
       gables.setMatrixAt(k, _m4.compose(_p.set(x, yb + wallH, z), _q, _s.set(w, roofH, d)));
       roofs.setMatrixAt(k, _m4.compose(_p.set(x, yb + wallH - 0.05, z), _q, _s.set(w + 0.9, roofH + 0.12, d + 1.1)));
       if (kind < 2 && seed % 3 !== 0) { const off = ((seed % 7) / 7 - 0.5) * w * 0.6; chims.setMatrixAt(nc++, _m4.compose(_p.set(x + off * ca, yb + wallH + roofH * 0.55, z - off * sa), _q, _s.set(1, 1, 1))); }
+      addBody({ x, z, hw: w / 2 + 0.25, hd: d / 2 + 0.25, ca, sa, top: yb + wallH + roofH * 0.6, kind: 'hus' });
     });
     chims.count = nc;
     walls.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 3));
     [walls, roofs, gables, chims].forEach(m => { m.castShadow = true; m.receiveShadow = true; scene.add(m); });
   }
+  // kollision med hus, stationer och stolpar: returnerar kroppen man står i
+  function bodyHit(x, z, y) {
+    const a = bgrid.get(Math.floor(z / BC) * BGW + Math.floor(x / BC)); if (!a) return null;
+    for (const b of a) { const dx = x - b.x, dz = z - b.z, lx = dx * b.ca - dz * b.sa, lz = dx * b.sa + dz * b.ca; if (Math.abs(lx) < b.hw && Math.abs(lz) < b.hd && y < b.top) return b; }
+    return null;
+  }
 
-  // ================= skyltar, pistmarkering =================
-  function textSprite(text, bg, w = 512, fg = '#fff') {
+  mark('hus');
+  // ================= skyltar, pistmarkering, platser =================
+  function textSprite(text, bg, w = 512, fg = '#fff', h = 2.6) {
     const c = document.createElement('canvas'); c.width = w; c.height = 128; const g = c.getContext('2d');
     g.fillStyle = bg; g.fillRect(0, 0, w, 128); g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(0, 112, w, 16);
-    g.font = '700 70px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, 58);
+    g.font = '700 70px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let fs = 70; while (g.measureText(text).width > w - 24 && fs > 34) { fs -= 4; g.font = '700 ' + fs + 'px "Barlow Condensed", "Arial Narrow", sans-serif'; }
+    g.fillText(text, w / 2, 58);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t })); s.scale.set(w / 128 * 2.6, 2.6, 1); return s;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, fog: true })); s.scale.set(w / 128 * h, h, 1); return s;
   }
   const postMat = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.6, metalness: 0.4 });
+  const postGeo = new THREE.CylinderGeometry(0.08, 0.08, 3);
+  function signAt(x, z, text, bg, h = 2.6, w = 512) { const s = textSprite(text, bg, w, '#fff', h); const y = hLin(x, z); s.position.set(x, y + 1.6 + h, z); scene.add(s); const p = new THREE.Mesh(postGeo, postMat); p.position.set(x, y + 1.5, z); scene.add(p); return s; }
   {
     const poles = [];
-    data.runs.forEach(r => {
-      const w = runW(r) / 2 - 3;
-      for (let k = 2; k < r.pts.length - 2; k += 3) {
-        const [x0, z0] = r.pts[k - 1], [x1, z1] = r.pts[k + 1], dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz) || 1, [x, z] = r.pts[k];
-        for (const s of [-1, 1]) { const a = x - dz / l * w * s, b = z + dx / l * w * s; poles.push([a, hLin(a, b), b, r.color]); }
-      }
-      const [sx, sz] = r.pts[0], [nx2, nz2] = r.pts[Math.min(4, r.pts.length - 1)];
-      const sg = textSprite(r.name, COLORS[r.color]); const ox = sx - (nz2 - sz) * 0.6, oz = sz + (nx2 - sx) * 0.6;
-      sg.position.set(ox, hLin(ox, oz) + 4.2, oz); scene.add(sg);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3), postMat); post.position.set(ox, hLin(ox, oz) + 1.5, oz); scene.add(post);
+    RUNS.forEach(r => {
+      if (r.groomed) { const w = r.w2 - 2.5;
+        for (let k = 3; k < r.pts.length - 3; k += 5) {
+          const [x0, z0] = r.pts[k - 1], [x1, z1] = r.pts[k + 1], dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz) || 1, [x, z] = r.pts[k];
+          for (const s of [-1, 1]) { const a = x - dz / l * w * s, b = z + dx / l * w * s; if (pisteAt(a, b) > 0.3) poles.push([a, hLin(a, b), b, r.color]); }
+        } }
+      const [sx, sz] = r.pts[0], [nx2, nz2] = r.pts[Math.min(3, r.pts.length - 1)], ox = sx - (nz2 - sz) * 0.8, oz = sz + (nx2 - sx) * 0.8;
+      r.sign = signAt(ox, oz, (r.ref && /^\d+$/.test(r.ref) ? r.ref + ' ' : '') + r.name, COLORS[r.color], 1.9);
     });
     const pgm = new THREE.CylinderGeometry(0.035, 0.035, 1.8, 5); pgm.translate(0, 0.9, 0);
     const pm = new THREE.InstancedMesh(pgm, new THREE.MeshLambertMaterial(), poles.length), c = new THREE.Color();
-    poles.forEach((p, k) => { pm.setMatrixAt(k, _m4.makeTranslation(p[0], p[1], p[2])); pm.setColorAt(k, c.set(COLORS[p[3]])); });
+    poles.forEach((p, k) => { pm.setMatrixAt(k, _m4.makeTranslation(p[0], p[1], p[2])); pm.setColorAt(k, c.set(COLORS[p[3]] === '#141414' ? '#1d1d1d' : COLORS[p[3]])); });
     scene.add(pm);
+    // restauranger och stugor ute i backen, toppar
+    const places = data.pois.filter(p => p.k === 'place');
+    data.pois.forEach(p => {
+      if (p.k === 'eat') { const nearV = places.some(q => Math.hypot(q.x - p.x, q.z - p.z) < 650 && p.h - q.h < 120); if (!nearV) signAt(p.x + 6, p.z + 6, p.n, '#4a2a17', 2.0); }
+      if (p.k === 'peak') { const y = hLin(p.x, p.z); const s = textSprite(p.n + ' ' + (p.ele || p.h) + ' m', '#0b1f3a', 640, '#fff', 3.2); s.position.set(p.x, y + 7, p.z); scene.add(s);
+        const cairn = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.2, 7), new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 1 })); cairn.position.set(p.x, y + 0.9, p.z); cairn.castShadow = true; scene.add(cairn); }
+    });
   }
 
   // ================= liftar =================
   const mergeBoxes = list => mergeGeos(list.map(([w, h, d, x, y, z, c]) => paintGeo(new THREE.BoxGeometry(w, h, d).translate(x, y, z), () => c || [1, 1, 1])));
-  const RED = [0.55, 0.04, 0.03], GL = [0.03, 0.05, 0.07], MET = [0.3, 0.31, 0.33];
-  const chairG = mergeBoxes([[2.2, 0.12, 0.6, 0, 0, 0.05, RED], [2.2, 0.6, 0.08, 0, 0.32, -0.25, RED], [0.07, 2.45, 0.07, 0, 1.2, -0.25, MET], [2.2, 0.05, 0.05, 0, 0.55, 0.45, MET]]);
-  const gondG = mergeBoxes([[2.2, 1.0, 2.6, 0, -0.55, 0, RED], [2.22, 0.9, 2.62, 0, 0.4, 0, GL], [2.3, 0.25, 2.7, 0, 0.95, 0, RED], [0.1, 1.5, 0.1, 0, 1.8, 0, MET]]);
+  const RED = [0.55, 0.04, 0.03], GL = [0.03, 0.05, 0.07], MET = [0.3, 0.31, 0.33], YEL = [0.75, 0.55, 0.05], DK = [0.08, 0.08, 0.09];
+  const SEAT = [0.12, 0.16, 0.22];
+  const chairG = occ => { const w = Math.max(1.2, (occ || 4) * 0.55); return mergeBoxes([
+    [w, 0.1, 0.55, 0, 0, 0.05, SEAT], [w, 0.62, 0.08, 0, 0.34, -0.24, SEAT], [0.05, 0.28, 0.5, -w / 2, 0.16, 0.02, MET], [0.05, 0.28, 0.5, w / 2, 0.16, 0.02, MET],
+    [0.08, 2.2, 0.08, 0, 1.75, -0.3, MET], [0.5, 0.18, 0.25, 0, 2.85, -0.3, DK], [w + 0.1, 0.06, 0.06, 0, 0.62, -0.3, MET],
+    [w * 0.9, 0.04, 0.04, 0, 0.58, 0.5, YEL], [0.04, 0.6, 0.04, -w * 0.45, 0.28, 0.5, MET], [0.04, 0.6, 0.04, w * 0.45, 0.28, 0.5, MET], [w * 0.9, 0.04, 0.2, 0, -0.32, 0.5, MET]]); };
+  const gondG = mergeBoxes([[2.0, 1.0, 2.3, 0, -0.55, 0, RED], [2.02, 0.9, 2.32, 0, 0.4, 0, GL], [2.1, 0.25, 2.4, 0, 0.95, 0, RED], [0.1, 1.5, 0.1, 0, 1.8, 0, MET]]);
+  const cabinG = mergeBoxes([[3.2, 1.4, 6.2, 0, -1.6, 0, RED], [3.22, 1.5, 6.22, 0, -0.2, 0, GL], [3.3, 0.35, 6.3, 0, 0.7, 0, RED], [0.25, 3.2, 0.25, 0, 2.4, 0, MET], [2.4, 0.3, 0.3, 0, 4.0, 0, MET]]);
+  const tbarG = mergeBoxes([[0.06, 3.6, 0.06, 0, -1.8, 0, MET], [1.0, 0.07, 0.07, 0, -3.6, 0, YEL], [0.2, 0.2, 0.3, 0, 0, 0, DK]]);
+  const platterG = mergeBoxes([[0.05, 3.2, 0.05, 0, -1.6, 0, MET], [0.32, 0.06, 0.32, 0, -3.25, 0, YEL], [0.2, 0.2, 0.3, 0, 0, 0, DK]]);
+  const funG = mergeBoxes([[2.8, 2.6, 11, 0, 1.6, 0, RED], [2.82, 1.1, 10.4, 0, 2.2, 0, GL], [2.9, 0.3, 11.2, 0, 3.0, 0, [0.85, 0.86, 0.88]], [2.4, 0.5, 10, 0, 0.25, 0, DK]]);
+  const carpetG = new THREE.BoxGeometry(1, 0.2, 1); carpetG.translate(0, 0.1, 0);
   const carMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.3 });
+  const SPEC = {
+    cable_car: { v: 10, h: 26, clear: 18, st: 12, off: 4.5, hang: 5.0, geo: () => cabinG, shuttle: true, house: [16, 9, 20] },
+    gondola: { v: 4.5, h: 14, clear: 8, st: 9, off: 3.0, hang: 2.6, geo: () => gondG, spacing: 55, house: [12, 7, 16] },
+    chair_lift: { v: 2.6, h: 10, clear: 6, st: 8, off: 2.6, hang: 2.9, spacing: 32, house: [9, 5, 12] },
+    't-bar': { v: 3, h: 6.5, clear: 4.2, st: 5, off: 1.6, hang: 0, spacing: 16, geo: () => tbarG, drag: true, house: [3, 2.8, 4] },
+    platter: { v: 3, h: 6, clear: 3.8, st: 4.5, off: 0, hang: 0, spacing: 14, geo: () => platterG, drag: true, house: [3, 2.6, 4] },
+    drag_lift: { v: 3, h: 6, clear: 3.8, st: 4.5, off: 1.4, hang: 0, spacing: 15, geo: () => tbarG, drag: true, house: [3, 2.6, 4] },
+    magic_carpet: { v: 0.9, ground: true, carpet: true },
+    funicular: { v: 5, ground: true, shuttle: true, geo: () => funG }
+  };
+  const durSec = d => { if (!d) return 0; const p = d.split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : 0; };
   const lifts = data.lifts.map(L => {
-    const [ax, az] = L.a, [bx, bz] = L.b, len = Math.hypot(bx - ax, bz - az), N = Math.max(2, Math.ceil(len / 140));
-    const dx = (bx - ax) / len, dz = (bz - az) / len, rx = -dz, rz = dx, ya = hLin(ax, az) + 8, yb = hLin(bx, bz) + 8, tow = [];
-    for (let k = 0; k <= N; k++) { const t = k / N, x = ax + (bx - ax) * t, z = az + (bz - az) * t, g = hLin(x, z); tow.push([x, g, z, (k === 0 || k === N) ? g + 8 : Math.max(g + 11, lerp(ya, yb, t))]); }
+    const sp = SPEC[L.type] || SPEC.drag_lift, P = L.pts;
+    // stolpar: från OSM om de finns, annars brytpunkter i linjen, och fler där spannen blir för långa
+    let stops = [P[0]];
+    const inner = L.pyl.length ? L.pyl : P.slice(1, -1);
+    const maxSpan = sp.drag ? 85 : L.type === 'chair_lift' ? 170 : L.type === 'gondola' ? 260 : L.type === 'cable_car' ? 1400 : 1e9;
+    for (const q of [...inner, P[P.length - 1]]) { const a = stops[stops.length - 1], d = Math.hypot(q[0] - a[0], q[1] - a[1]), n = Math.ceil(d / maxSpan); for (let k = 1; k < n; k++) stops.push([lerp(a[0], q[0], k / n), lerp(a[1], q[1], k / n)]); if (d > 3) stops.push(q); }
+    if (sp.ground) stops = P.map(p => p);
+    const tow = stops.map((q, k) => { const g = hLin(q[0], q[1]), end = k === 0 || k === stops.length - 1; return [q[0], g, q[1], sp.ground ? g : end ? g + sp.st : g + sp.h]; });
+    if (!sp.ground) for (let it = 0; it < 8; it++) {
+      let bad = false;
+      for (let k = 0; k < tow.length - 1; k++) { const A = tow[k], B = tow[k + 1], n = Math.ceil(Math.hypot(B[0] - A[0], B[2] - A[2]) / 10);
+        let need = 0; for (let s = 1; s < n; s++) { const t = s / n, x = lerp(A[0], B[0], t), z = lerp(A[2], B[2], t), y = lerp(A[3], B[3], t) - (sp.drag ? 0 : 2.5 * 4 * t * (1 - t)), g = hLin(x, z); need = Math.max(need, g + sp.clear - y); }
+        if (need > 0.2) { bad = true; if (k > 0) A[3] += need; if (k + 1 < tow.length - 1) B[3] += need; if (k === 0 && tow.length === 2) { A[3] += need; B[3] += need; } } }
+      if (!bad) break;
+    }
     const cum = [0]; for (let k = 1; k < tow.length; k++) cum.push(cum[k - 1] + Math.hypot(tow[k][0] - tow[k - 1][0], tow[k][3] - tow[k - 1][3], tow[k][2] - tow[k - 1][2]));
-    const total = cum[cum.length - 1], off = L.type === 'gondola' ? 3.2 : 2.6;
-    const at = (s, side, out) => { s = clamp(s, 0, total); let k = 1; while (k < cum.length - 1 && cum[k] < s) k++; const t = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1), A = tow[k - 1], Bt = tow[k]; return out.set(lerp(A[0], Bt[0], t) + rx * off * side, lerp(A[3], Bt[3], t), lerp(A[2], Bt[2], t) + rz * off * side); };
-    return { ...L, dx, dz, rx, rz, tow, total, at, off, yaw: Math.atan2(dx, dz), spacing: L.type === 'gondola' ? 70 : 32 };
+    const total = cum[cum.length - 1];
+    let v = sp.v; const ds = durSec(L.dur); if (ds > 30) v = total / ds; else if (L.type === 'chair_lift' && (L.detach === 'yes' || (L.occ || 0) >= 6)) v = 5;
+    const at = (s, side, out) => { s = clamp(s, 0, total); let k = 1; while (k < cum.length - 1 && cum[k] < s) k++; const A = tow[k - 1], Bt = tow[k], t = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1), dx = Bt[0] - A[0], dz = Bt[2] - A[2], l = Math.hypot(dx, dz) || 1, off = (sp.off || 0) * side;
+      return out.set(lerp(A[0], Bt[0], t) - dz / l * off, lerp(A[3], Bt[3], t), lerp(A[2], Bt[2], t) + dx / l * off); };
+    const dirAt = s => { s = clamp(s, 0, total); let k = 1; while (k < cum.length - 1 && cum[k] < s) k++; const A = tow[k - 1], Bt = tow[k]; return Math.atan2(Bt[0] - A[0], Bt[2] - A[2]); };
+    const a = P[0], b = P[P.length - 1], y0 = Math.atan2(P[1][0] - a[0], P[1][1] - a[1]), y1 = Math.atan2(b[0] - P[P.length - 2][0], b[1] - P[P.length - 2][1]);
+    const label = (L.ref ? L.ref + ' ' : '') + L.name;
+    return { ...L, sp, tow, cum, total, at, dirAt, v, hang: sp.hang || 0, spacing: sp.spacing || 30, a, b, yaw0: y0, yaw1: y1, label, drag: !!sp.drag, ground: !!sp.ground, shuttle: !!sp.shuttle, high: L.hb > 1000 || L.type === 'cable_car' || L.type === 'gondola' };
   });
-  let rideChair, rideGond;
+  const towerList = [];
   {
     const towerMat = new THREE.MeshStandardMaterial({ color: 0x5d6670, roughness: 0.45, metalness: 0.7 });
-    const nT = lifts.reduce((a, l) => a + l.tow.length - 2, 0);
     const tgeo = new THREE.CylinderGeometry(0.26, 0.42, 1, 8); tgeo.translate(0, 0.5, 0);
-    const tm = new THREE.InstancedMesh(tgeo, towerMat, nT), am = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.3, 0.3), towerMat, nT); let k = 0;
+    const dgeo = new THREE.CylinderGeometry(0.14, 0.2, 1, 6); dgeo.translate(0, 0.5, 0);
+    const nT = lifts.reduce((a, l) => a + (l.ground ? 0 : l.tow.length - 2), 0);
+    const tm = new THREE.InstancedMesh(tgeo, towerMat, nT), dm = new THREE.InstancedMesh(dgeo, towerMat, nT), am = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.3, 0.3), towerMat, nT);
+    let kt = 0, kd = 0, ka = 0;
     const cableMat = new THREE.LineBasicMaterial({ color: 0x1b1f25 });
-    const stMat = new THREE.MeshStandardMaterial({ color: 0x6b4a33, roughness: 0.85 }), glassMat = new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.08, metalness: 0.2 }), roofMat = new THREE.MeshStandardMaterial({ color: 0xe9eef5, roughness: 0.6 });
+    const stMat = lit(new THREE.MeshStandardMaterial({ color: 0x6b4a33, roughness: 0.85 }), 'st', 0.6), glassMat = new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.08, metalness: 0.2 }), roofMat = new THREE.MeshStandardMaterial({ color: 0xe9eef5, roughness: 0.6 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5, metalness: 0.6 }), carpetMat = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.8 });
     lifts.forEach(l => {
+      if (l.ground) {
+        if (l.sp.carpet) { const [x0, z0] = l.a, [x1, z1] = l.b, len = Math.hypot(x1 - x0, z1 - z0), m = new THREE.Mesh(carpetG, carpetMat); m.scale.set(1.1, 1, len); const y = (hLin(x0, z0) + hLin(x1, z1)) / 2; m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2); m.rotation.y = l.yaw0; m.rotation.x = -Math.atan2(hLin(x1, z1) - hLin(x0, z0), len); scene.add(m); }
+        else for (const side of [-0.7, 0.7]) { const pts = []; for (let s = 0; s <= l.total; s += 4) { const p = l.at(s, 0, new THREE.Vector3()), dy = l.dirAt(s); pts.push(new THREE.Vector3(p.x + Math.cos(dy) * side, p.y + 0.15, p.z - Math.sin(dy) * side)); } scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cableMat)); }
+        return;
+      }
       l.tow.forEach((t, i) => { if (i === 0 || i === l.tow.length - 1) return;
-        tm.setMatrixAt(k, _m4.compose(_p.set(t[0], t[1] - 1, t[2]), _q.identity(), _s.set(1, t[3] - t[1] + 1.4, 1)));
-        am.setMatrixAt(k++, _m4.compose(_p.set(t[0], t[3] + 0.3, t[2]), _q.setFromAxisAngle(_up, l.yaw), _s.set(l.off * 2.6, 1, 1))); });
-      for (const side of [1, -1]) scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(l.tow.map(t => new THREE.Vector3(t[0] + l.rx * l.off * side, t[3] + 0.5, t[2] + l.rz * l.off * side))), cableMat));
-      [l.tow[0], l.tow[l.tow.length - 1]].forEach((t, i) => {
-        const g = new THREE.Group(), sgn = i ? -1 : 1;
-        const body = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 12), stMat); body.position.y = 2.5;
-        const win = new THREE.Mesh(new THREE.BoxGeometry(9.1, 1.6, 12.1), glassMat); win.position.y = 3.3;
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(11, 0.7, 14), roofMat); roof.position.y = 5.3;
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(l.off, l.off, 0.4, 24), towerMat); wheel.position.set(0, 8.1, 6 * sgn);
-        [body, win, roof, wheel].forEach(o => { o.castShadow = o.receiveShadow = true; g.add(o); });
-        g.position.set(t[0] - l.dx * 6 * sgn, t[1] - 0.5, t[2] - l.dz * 6 * sgn); g.rotation.y = l.yaw; scene.add(g);
+        const yaw = l.dirAt(l.cum[i]);
+        if (l.drag) { dm.setMatrixAt(kd++, _m4.compose(_p.set(t[0], t[1] - 0.5, t[2]), _q.identity(), _s.set(1, t[3] - t[1] + 0.8, 1))); towerList.push([t[0], t[2], 0.3]); }
+        else { tm.setMatrixAt(kt++, _m4.compose(_p.set(t[0], t[1] - 1, t[2]), _q.identity(), _s.set(1, t[3] - t[1] + 1.4, 1))); towerList.push([t[0], t[2], 0.55]); }
+        am.setMatrixAt(ka++, _m4.compose(_p.set(t[0], t[3] + 0.3, t[2]), _q.setFromAxisAngle(_up, yaw), _s.set(Math.max(1.2, l.sp.off * 2.6), 1, 1))); });
+      const sides = l.drag && !l.sp.off ? [0] : [1, -1];
+      for (const side of sides) { const pts = []; for (let i = 0; i < l.tow.length; i++) { const p = l.at(l.cum[i], side, new THREE.Vector3()); p.y += 0.5; pts.push(p); } scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cableMat)); }
+      [[l.tow[0], l.yaw0, 1], [l.tow[l.tow.length - 1], l.yaw1, -1]].forEach(([t, yaw, sgn]) => {
+        const [hw, hh, hd] = l.sp.house, g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hd), stMat); body.position.y = hh / 2;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(hw + 0.1, hh * 0.3, hd + 0.1), glassMat); win.position.y = hh * 0.65;
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(hw + 2, 0.7, hd + 2), roofMat); roof.position.y = hh + 0.3;
+        [body, win, roof].forEach(o => { o.castShadow = o.receiveShadow = true; g.add(o); });
+        if (!l.drag) { const wheel = new THREE.Mesh(new THREE.CylinderGeometry(l.sp.off, l.sp.off, 0.4, 24), towerMat); wheel.position.set(0, l.sp.st + 0.1, hd / 2 * sgn); g.add(wheel); }
+        const back = l.drag ? -hd * 0.8 : -hd * 0.45, cx = t[0] + Math.sin(yaw) * back * sgn + Math.cos(yaw) * (l.drag ? 4 : 0), cz = t[2] + Math.cos(yaw) * back * sgn - Math.sin(yaw) * (l.drag ? 4 : 0);
+        g.position.set(cx, hLin(cx, cz) - 0.5, cz); g.rotation.y = yaw; scene.add(g);
+        addBody({ x: cx, z: cz, hw: hw / 2, hd: hd / 2, ca: Math.cos(yaw), sa: Math.sin(yaw), top: g.position.y + hh + 1, kind: 'station' });
       });
-      const sg = textSprite(l.name, '#0b1f3a'), b0 = l.tow[0]; sg.position.set(b0[0] - l.dx * 6, b0[1] + 9.5, b0[2] - l.dz * 6); scene.add(sg);
+      const b0 = l.tow[0]; const sx = b0[0] - Math.sin(l.yaw0) * 8 + Math.cos(l.yaw0) * 7, sz = b0[2] - Math.cos(l.yaw0) * 8 - Math.sin(l.yaw0) * 7;
+      l.sign = signAt(sx, sz, l.label, '#0b1f3a', 2.2, 640);
     });
-    tm.count = am.count = k; tm.castShadow = am.castShadow = true; scene.add(tm, am);
-    lifts.forEach(l => { const n = Math.floor(l.total / l.spacing) * 2; l.carriers = new THREE.InstancedMesh(l.type === 'gondola' ? gondG : chairG, carMat, n); l.carriers.castShadow = true; l.carriers.frustumCulled = false; l.nc = n; scene.add(l.carriers); });
-    rideChair = new THREE.Mesh(chairG, carMat); rideGond = new THREE.Mesh(gondG, carMat); rideChair.visible = rideGond.visible = false; rideChair.castShadow = rideGond.castShadow = true; scene.add(rideChair, rideGond);
+    tm.count = kt; dm.count = kd; am.count = ka; [tm, dm, am].forEach(m => { m.castShadow = true; scene.add(m); });
+    lifts.forEach(l => {
+      if (l.sp.carpet) return;
+      const geo = l.sp.geo ? l.sp.geo() : chairG(l.occ);
+      const n = l.shuttle ? 2 : Math.max(2, Math.floor(l.total / l.spacing) * 2);
+      l.carriers = new THREE.InstancedMesh(geo, carMat, n); l.carriers.castShadow = !l.drag; l.carriers.frustumCulled = false; l.nc = n; scene.add(l.carriers);
+      l.cx = (l.a[0] + l.b[0]) / 2; l.cz = (l.a[1] + l.b[1]) / 2; l.rad = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) / 2 + 200;
+    });
   }
+  const rideCar = { chair: new THREE.Mesh(chairG(4), carMat), gond: new THREE.Mesh(gondG, carMat) }; Object.values(rideCar).forEach(m => { m.visible = false; m.castShadow = true; scene.add(m); });
   const _v = new THREE.Vector3();
-  function animateLifts(time) {
+  // pendelbanor (kabinbana, bergbana): två vagnar som möts på mitten
+  const shuttleS = (l, time, k) => { const per = l.total / l.v + 40, t = (time + (l.ph || 0)) % (2 * per); let s = t < per ? clamp((t - 20) / (per - 40), 0, 1) : 1 - clamp((t - per - 20) / (per - 40), 0, 1); return k ? l.total * (1 - s) : l.total * s; };
+  let liftAnimT = 0;
+  // varje lift har en egen klocka som bara går när liften är öppen, så stolar och passagerare står still när den stängs
+  lifts.forEach(l => { l.t = 0; l.tPrev = 0; });
+  function animateLifts(cx, cz, dt) {
+    liftAnimT += dt; const farTick = liftAnimT > 0.25; if (farTick) liftAnimT = 0;
     for (const l of lifts) {
-      const half = l.nc / 2, sp = l.type === 'gondola' ? 6 : 4.5; _q.setFromAxisAngle(_up, l.yaw);
-      for (let k = 0; k < l.nc; k++) { const up = k < half, s0 = (time * sp + (k % half) * l.spacing) % l.total; l.at(up ? s0 : l.total - s0, up ? 1 : -1, _v); _v.y -= l.type === 'gondola' ? 2.6 : 2.4; l.carriers.setMatrixAt(k, _m4.compose(_v, _q, _s.set(1, 1, 1))); }
+      if (!l.carriers) continue;
+      const near = Math.hypot(cx - l.cx, cz - l.cz) < l.rad + 1500; if (!near && !farTick) continue;
+      const time = l.t;
+      if (l.shuttle) { for (let k = 0; k < 2; k++) { const s = shuttleS(l, time, k); l.at(s, l.ground ? 0 : (k ? -1 : 1), _v); if (!l.ground) _v.y -= l.hang; const yw = l.dirAt(s); l.carriers.setMatrixAt(k, _m4.compose(_v, _q.setFromAxisAngle(_up, yw), _s.set(1, 1, 1))); } }
+      else {
+        const half = l.nc / 2;
+        for (let k = 0; k < l.nc; k++) { const up = k < half, s0 = (time * l.v + (k % half) * l.spacing) % l.total, s = up ? s0 : l.total - s0; l.at(s, up ? 1 : -1, _v); _v.y -= l.hang; let yw = l.dirAt(s); if (!up) yw += Math.PI; l.carriers.setMatrixAt(k, _m4.compose(_v, _q.setFromAxisAngle(_up, yw), _s.set(1, 1, 1))); }
+      }
       l.carriers.instanceMatrix.needsUpdate = true;
     }
   }
+  // öppettider och vind (spelets regler, inte verklig driftstatus)
+  function liftStatus(l) {
+    const c = sky.st.clock;
+    if (c < 8.5 || c > 16.5) return { open: false, why: 'Stängd för dagen' };
+    if (l.high && sky.st.p.wind > 14) return { open: false, why: 'Stängd: hård vind' };
+    return { open: true, why: 'Öppen' };
+  }
+  const updateLiftStatus = () => lifts.forEach(l => { const s = liftStatus(l); l.open = s.open; l.why = s.why; });
+  updateLiftStatus();
 
+  mark('liftar');
   // ================= snowparkens hinder =================
   const rails = RAILDEF.map(r => {
     const [ax, az] = fromPark(r.u0, r.v), [bx, bz] = fromPark(r.u1, r.v);
@@ -647,16 +784,17 @@ async function main() {
         const top = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, r.len + 0.04), boxTop); top.position.copy(mid); top.quaternion.copy(q); scene.add(top);
       }
     });
-    // staket, flaggor och portal
     const fence = []; for (let u = 0; u <= PL; u += 9) for (const s of [-1, 1]) { const [x, z] = fromPark(u, s * (PH + 1)); fence.push([x, hAt(x, z), z]); }
     const fg = new THREE.CylinderGeometry(0.04, 0.04, 1.4, 5); fg.translate(0, 0.7, 0);
     const fm = new THREE.InstancedMesh(fg, new THREE.MeshLambertMaterial({ color: 0xf07c12 }), fence.length);
     fence.forEach((p, k) => fm.setMatrixAt(k, _m4.makeTranslation(p[0], p[1], p[2]))); scene.add(fm);
     for (const s of [-1, 1]) { const pts = []; for (let u = 0; u <= PL; u += 9) { const [x, z] = fromPark(u, s * (PH + 1)); pts.push(new THREE.Vector3(x, hAt(x, z) + 1.25, z)); } scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xf07c12 }))); }
     const ban = (() => { const c = document.createElement('canvas'); c.width = 1024; c.height = 192; const g = c.getContext('2d'); g.fillStyle = '#0b1f3a'; g.fillRect(0, 0, 1024, 192); g.fillStyle = '#f08a1c'; g.fillRect(0, 0, 1024, 14); g.fillRect(0, 178, 1024, 14);
-      g.font = '800 120px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('ÅRE SNOWPARK', 512, 100); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+      g.font = '800 120px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SNOWPARK', 512, 100); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
     const [bx, bz] = fromPark(18, 0), by = planeH(18, 0);
-    const bm = new THREE.Mesh(new THREE.PlaneGeometry(16, 3), new THREE.MeshStandardMaterial({ map: ban, side: THREE.DoubleSide, roughness: 0.7 })); bm.position.set(bx, by + 5.5, bz); bm.rotation.y = Math.atan2(PD[0], PD[1]); bm.castShadow = true; scene.add(bm);
+    // två ensidiga skyltar rygg mot rygg så att texten går att läsa från båda håll
+    const banMat = new THREE.MeshStandardMaterial({ map: ban, roughness: 0.7 });
+    for (const flip of [0, Math.PI]) { const bm = new THREE.Mesh(new THREE.PlaneGeometry(16, 3), banMat); bm.position.set(bx, by + 5.5, bz); bm.rotation.y = Math.atan2(PD[0], PD[1]) + Math.PI + flip; bm.castShadow = !flip; scene.add(bm); }
     for (const s of [-1, 1]) { const [x, z] = fromPark(18, s * 8.2); const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 7.2, 8), postMat); p.position.set(x, hAt(x, z) + 3.6, z); p.castShadow = true; scene.add(p); }
   }
 
@@ -732,28 +870,16 @@ async function main() {
   }
 
   // ================= partiklar =================
-  const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
   const SPN = 900, spPos = new Float32Array(SPN * 3).fill(-9999), spVel = new Float32Array(SPN * 3), spLife = new Float32Array(SPN);
   const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
-  const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.4, map: dotTex, transparent: true, depthWrite: false, opacity: 0.8, color: 0xf4f8ff }));
+  const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.24, map: dotTex, transparent: true, depthWrite: false, opacity: 0.65, color: 0xf4f8ff }));
   spray.frustumCulled = false; scene.add(spray); let spI = 0;
   const emit = (x, y, z, vx, vy, vz) => { const i = spI++ % SPN; spPos[i * 3] = x; spPos[i * 3 + 1] = y; spPos[i * 3 + 2] = z; spVel[i * 3] = vx; spVel[i * 3 + 1] = vy; spVel[i * 3 + 2] = vz; spLife[i] = 0.5 + Math.random() * 0.6; };
   const SFN = Q.flakes, sf = new Float32Array(SFN * 3);
   for (let i = 0; i < SFN; i++) sf.set([(Math.random() - .5) * 100, Math.random() * 50, (Math.random() - .5) * 100], i * 3);
   const sfGeo = new THREE.BufferGeometry(); sfGeo.setAttribute('position', new THREE.BufferAttribute(sf, 3));
-  const dust = new THREE.Points(sfGeo, new THREE.PointsMaterial({ size: 0.07, map: dotTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: new THREE.Color(2.2, 2.0, 1.7) }));
-  dust.frustumCulled = false; scene.add(dust);
-
-  // ================= ljud =================
-  let audio = null;
-  function initAudio() {
-    if (audio) return; try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)(), buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0); let b = 0;
-      for (let i = 0; i < d.length; i++) { b = b * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = b * 6 + (Math.random() * 2 - 1) * 0.02; }
-      const mk = (type, f, q) => { const s = ac.createBufferSource(); s.buffer = buf; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = ac.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(ac.destination); s.start(); return { g, fl }; };
-      audio = { ac, wind: mk('bandpass', 500, 0.6), scrape: mk('highpass', 2500, 0.7), grind: mk('bandpass', 3200, 8) };
-    } catch (e) { audio = null; }
-  }
+  const dustMat = new THREE.PointsMaterial({ size: 0.07, map: dotTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: new THREE.Color(2.2, 2.0, 1.7) });
+  const dust = new THREE.Points(sfGeo, dustMat); dust.frustumCulled = false; scene.add(dust);
 
   // ================= efterbehandling =================
   let composer = null;
@@ -769,94 +895,69 @@ async function main() {
       fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
         void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
           float l = dot(c, vec3(0.299,0.587,0.114));
-          c = mix(vec3(l), c, 1.14); c = mix(c, c*c*(3.0-2.0*c), 0.22);
+          c = mix(vec3(l), c, 1.12); c = mix(c, c*c*(3.0-2.0*c), 0.2);
           c += vec3(-0.012,-0.004,0.018)*(1.0-l) + vec3(0.012,0.004,-0.012)*l;
-          vec2 q = vUv - 0.5; c *= 1.0 - dot(q,q)*0.42;
+          vec2 q = vUv - 0.5; c *= 1.0 - dot(q,q)*0.38;
           gl_FragColor = vec4(c, 1.0); }`
     }));
   }
 
   // ================= spelstatus =================
   const S = {
-    p: new THREE.Vector3(), v: new THREE.Vector3(), yaw: 0, air: false, airT: 0, mode: 'ski', crashT: 0, lift: null, liftS: 0, crumbs: [], crumbT: 0,
-    tuck: 0, slip: 0, run: null, timing: false, t0: 0, armed: null, offT: 0, aReq: 0, jumpHeld: false, airUp: new THREE.Vector3(0, 1, 0),
+    p: new THREE.Vector3(), v: new THREE.Vector3(), yaw: 0, air: false, airT: 0, mode: 'ski', crashT: 0, lift: null, liftS: 0, liftTow: 0, crumbs: [], crumbT: 0,
+    tuck: 0, slip: 0, carve: 0, run: null, timing: false, t0: 0, armed: null, offT: 0, aReq: 0, jumpHeld: false, airUp: new THREE.Vector3(0, 1, 0),
     pitch: 0, pitchRate: 0, pitchTot: 0, spinRate: 0, spinTot: 0, grabT: 0, flipF: false, flipB: false, rail: null, railS: 0, railV: 0, railT: 0, railCool: 0, railSide: 0,
-    score: 0, park: false, trackD: 0
+    score: 0, park: false, trackD: 0, onRun: null, deep: 0, ghostRec: [], ghostT: 0
   };
   const input = { l: 0, r: 0, fwd: 0, back: 0, jump: 0, stick: 0 };
   let camInit = true;
-  function placeAt(x, z, yaw) { S.p.set(x, hAt(x, z), z); S.v.set(0, 0, 0); S.yaw = yaw; S.air = false; S.mode = 'ski'; S.crumbs = []; S.lift = null; S.pitch = 0; trPts.length = 0; addTrack(true); updateTrees(x, z, true); camInit = true; }
-  function startRun(r) {
-    const [x, z] = r.pts[0], [x2, z2] = r.pts[Math.min(5, r.pts.length - 1)];
-    placeAt(x, z, Math.atan2(x2 - x, z2 - z)); S.armed = r; S.timing = false; S.run = r; timerEl.style.display = 'none';
-    setChip(r, 'Åk igenom starten'); hideMenu();
-    toast(r.name, LEVEL[r.color] + ' · ' + (r.len / 1000).toFixed(1).replace('.', ',') + ' km · ' + r.drop + ' m fallhöjd');
-  }
-  function startPark() {
-    const [x, z] = fromPark(4, 0); placeAt(x, z, Math.atan2(PD[0], PD[1])); S.run = null; S.armed = null; S.timing = false; timerEl.style.display = 'none';
-    setChip({ color: 'park', name: 'Snowpark' }, 'Hopp till vänster · rails till höger · halfpipe nederst'); hideMenu();
-    toast('Åre Snowpark', coarse ? 'I luften: HUKA = framåtvolt · BROMS = bakåtvolt · dra = spin' : 'I luften: ↑ framåtvolt · ↓ bakåtvolt · ← → spin · håll Space = grab', 4);
-  }
+  const progress = createProgress(store, { runs: RUNS, lifts });
+  const audio = createAudio(store);
+  // dagens körning (för dagssammanfattning)
+  const day = { dist: 0, vert: 0, top: 0, runs: new Set(), lifts: 0 };
+  function placeAt(x, z, yaw) { S.p.set(x, hAt(x, z), z); S.v.set(0, 0, 0); S.yaw = yaw; S.air = false; S.mode = 'ski'; S.crumbs = []; S.lift = null; S.pitch = 0; trPts.length = 0; addTrack(true); updateTrees(x, z, true); updateTiles(x, z, true); camInit = true; }
 
   // ================= HUD =================
-  const chipDot = $('#chipDot'), runName = $('#runName'), runSub = $('#runSub'), timerEl = $('#timer'), spdEl = $('#spd'), altEl = $('#alt'), toastEl = $('#toast'), promptEl = $('#prompt'), scoreEl = $('#score'), bLift = $('#bLift');
-  function setChip(r, sub) { chipDot.style.background = r ? COLORS[r.color] : '#888'; runName.textContent = r ? r.name : 'Åreskutan'; runSub.textContent = sub; }
+  const chipDot = $('#chipDot'), runName = $('#runName'), runSub = $('#runSub'), timerEl = $('#timer'), spdEl = $('#spd'), altEl = $('#alt'), toastEl = $('#toast'), promptEl = $('#prompt'), scoreEl = $('#score'), bLift = $('#bLift'), wxEl = $('#wx'), splitEl = $('#split');
+  function setChip(r, sub) { chipDot.style.background = r ? COLORS[r.color] : '#888'; runName.textContent = r ? r.name : 'Åre'; runSub.textContent = sub; }
   let toastTimer = 0;
   function toast(a, b, dur = 2.4) { toastEl.textContent = a; if (b) { const s = document.createElement('small'); s.textContent = b; toastEl.appendChild(s); } toastEl.style.opacity = 1; toastTimer = dur; }
   const updateScore = () => { scoreEl.style.display = S.score > 0 ? 'block' : 'none'; scoreEl.textContent = 'Trickpoäng ' + fmtNum(S.score); };
+  progress.on((type, a) => {
+    if (type === 'ach') { audio.fx.ach(); ui.notify('Utmärkelse: ' + a.name, a.desc); }
+    if (type === 'explored') ui.notify('Utforskad: ' + a.name, progress.exploredCount() + ' av ' + progress.runs.length + ' backar');
+    if (type === 'daily') { audio.fx.ach(); ui.notify('Dagens utmaning klar', a.text); }
+  });
 
-  // ---- karta ----
-  const mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = MW;
-  {
-    const g = mapBase.getContext('2d'), im = g.createImageData(MW, MW);
-    for (let j = 0; j < MW; j++) for (let i = 0; i < MW; i++) {
-      const x = (i + .5) * CX, z = (j + .5) * CZ, k = j * MW + i, li = lidx(x, z);
-      const sx = (hLin(x + CX, z) - hLin(x - CX, z)) / (2 * CX), sz = (hLin(x, z + CZ) - hLin(x, z - CZ)) / (2 * CZ);
-      const shade = clamp(0.78 + (sx * 0.7 - sz * 0.7) * -1.0, 0.4, 1.08) * (0.72 + 0.28 * lightPx[li] / 255);
-      const f = landPx[li] / 255; let r = lerp(240, 96, f * 0.7), gg = lerp(245, 128, f * 0.7), b = lerp(250, 112, f * 0.7);
-      if (landPx[li + 2] === 255) { r = 172; gg = 200; b = 228; }
-      im.data[k * 4] = r * shade; im.data[k * 4 + 1] = gg * shade; im.data[k * 4 + 2] = b * Math.min(shade + 0.06, 1.12); im.data[k * 4 + 3] = 255;
-    }
-    g.putImageData(im, 0, 0);
-    g.fillStyle = 'rgba(70,30,25,.85)'; data.buildings.forEach(b => g.fillRect(b[0] / CX - 1, b[1] / CZ - 1, Math.max(2, b[2] / CX), Math.max(2, b[3] / CZ)));
-    g.lineCap = g.lineJoin = 'round'; g.setLineDash([10, 7]); g.strokeStyle = '#1a1a1a'; g.lineWidth = 2.2;
-    lifts.forEach(l => { g.beginPath(); g.moveTo(l.a[0] / CX, l.a[1] / CZ); g.lineTo(l.b[0] / CX, l.b[1] / CZ); g.stroke(); }); g.setLineDash([]);
-    data.runs.forEach(r => { g.beginPath(); r.pts.forEach((p, k) => k ? g.lineTo(p[0] / CX, p[1] / CZ) : g.moveTo(p[0] / CX, p[1] / CZ)); g.strokeStyle = '#fff'; g.lineWidth = 8; g.stroke(); g.strokeStyle = COLORS[r.color]; g.lineWidth = 4.5; g.stroke(); });
-    g.beginPath(); [[0, -PH], [PL, -PH], [PL, PH], [0, PH]].forEach(([u, v], k) => { const [x, z] = fromPark(u, v); k ? g.lineTo(x / CX, z / CZ) : g.moveTo(x / CX, z / CZ); }); g.closePath(); g.fillStyle = 'rgba(240,138,28,.55)'; g.fill(); g.strokeStyle = '#f08a1c'; g.lineWidth = 3; g.stroke();
-    g.font = '700 22px "Barlow Condensed", sans-serif'; g.textBaseline = 'middle';
-    const label = (t, x, y, c) => { g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,.95)'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); };
-    data.runs.forEach((r, i) => { const p = r.pts[Math.floor(r.pts.length * [0.3, 0.55, 0.75][i % 3])]; label(r.name, p[0] / CX + 10, p[1] / CZ, COLORS[r.color]); });
-    { const [x, z] = fromPark(PL / 2, PH + 14); label('Snowpark', x / CX, z / CZ, '#c25e00'); }
-    g.font = '800 30px "Barlow Condensed", sans-serif'; g.fillStyle = '#0b1f3a';
-    let si = 0; for (let k = 1; k < HG.length; k++) if (HG[k] > HG[si]) si = k;
-    const sx = (si % NX) * SP / CX, sz2 = Math.floor(si / NX) * SP / CZ; g.beginPath(); g.moveTo(sx, sz2 - 9); g.lineTo(sx + 9, sz2 + 7); g.lineTo(sx - 9, sz2 + 7); g.fill();
-    g.fillText('Åreskutan 1420', sx + 14, sz2); g.fillText('Åre by', 2620 / CX, 5330 / CZ); g.fillText('Björnen', 5650 / CX, 6050 / CZ); g.fillStyle = '#35618f'; g.fillText('Åresjön', 1350 / CX, 5600 / CZ);
+  function stopTiming(msg) { S.timing = false; timerEl.style.display = 'none'; splitEl.style.display = 'none'; ghost.visible = false; if (msg) setChip(S.run, msg); }
+  function startRun(r) {
+    const [x, z] = r.pts[0], [x2, z2] = r.pts[Math.min(4, r.pts.length - 1)];
+    placeAt(x, z, Math.atan2(x2 - x, z2 - z)); S.armed = r; S.run = r; stopTiming(); prepGhost(r);
+    setChip(r, 'Åk igenom starten'); ui.hide();
+    toast(r.name, LEVEL[r.color] + ' · ' + (r.len / 1000).toFixed(1).replace('.', ',') + ' km · ' + r.drop + ' m fallhöjd');
   }
-  const bigmap = $('#bigmap'), bg2 = bigmap.getContext('2d'), mini = $('#mini'), mg = mini.getContext('2d');
-  function marker(g, x, y, yaw, s) { g.save(); g.translate(x, y); g.rotate(-yaw + Math.PI); g.beginPath(); g.moveTo(0, -11 * s); g.lineTo(7 * s, 8 * s); g.lineTo(0, 4 * s); g.lineTo(-7 * s, 8 * s); g.closePath(); g.fillStyle = '#e03a2f'; g.strokeStyle = '#fff'; g.lineWidth = 2.5 * s; g.fill(); g.stroke(); g.restore(); }
-  let started = false, paused = true;
-  function drawBigMap() { bg2.drawImage(mapBase, 0, 0); if (started) marker(bg2, S.p.x / CX, S.p.z / CZ, S.yaw, 1.6); }
-  function drawMini() { const W = mini.width, span = 240; mg.save(); mg.clearRect(0, 0, W, W); mg.beginPath(); mg.arc(W / 2, W / 2, W / 2, 0, 7); mg.clip(); mg.fillStyle = '#e8eef5'; mg.fillRect(0, 0, W, W); mg.drawImage(mapBase, S.p.x / CX - span / 2, S.p.z / CZ - span / 2, span, span, 0, 0, W, W); marker(mg, W / 2, W / 2, S.yaw, 1.4); mg.restore(); }
-  const menu = $('#menu');
-  function showMenu() { drawBigMap(); menu.classList.remove('hide'); paused = true; }
-  function hideMenu() { menu.classList.add('hide'); paused = false; started = true; initAudio(); if (audio && audio.ac.state === 'suspended') audio.ac.resume(); }
-  const runList = $('#runList'), order = ['black', 'red', 'blue', 'green'];
-  const runMeta = r => (r.len / 1000).toFixed(1).replace('.', ',') + ' km · ' + r.drop + ' m' + (best[r.name] ? ' · ' + fmtTime(best[r.name]) : '');
-  [...data.runs].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || b.len - a.len).forEach(r => {
-    const li = document.createElement('li'), b = document.createElement('button'), i = document.createElement('i'), n = document.createElement('span'), m = document.createElement('span');
-    i.style.background = COLORS[r.color]; n.className = 'n'; n.textContent = r.name; m.className = 'm'; m.textContent = runMeta(r); b.dataset.run = r.name;
-    b.append(i, n, m); b.addEventListener('click', () => startRun(r)); li.appendChild(b); runList.appendChild(li);
-  });
-  $('#parkBtn').addEventListener('click', startPark);
-  document.querySelectorAll('#qual button').forEach(b => { b.classList.toggle('on', b.dataset.q === qKey); b.setAttribute('aria-pressed', b.dataset.q === qKey); b.addEventListener('click', () => { if (b.dataset.q === qKey) return; store.set('are-q', b.dataset.q); location.reload(); }); });
-  bigmap.addEventListener('click', e => {
-    const rc = bigmap.getBoundingClientRect(), x = (e.clientX - rc.left) / rc.width * WX, z = (e.clientY - rc.top) / rc.height * WZ;
-    const [u, v] = toPark(x, z); if (u > -20 && u < PL && Math.abs(v) < PH + 20) return startPark();
-    let br = null, bd = 60; data.runs.forEach(r => { const d = Math.hypot(r.pts[0][0] - x, r.pts[0][1] - z); if (d < bd) { bd = d; br = r; } });
-    if (br) return startRun(br);
-    placeAt(clamp(x, 30, WX - 30), clamp(z, 30, WZ - 30), downhillYaw(x, z)); S.run = S.armed = null; S.timing = false; timerEl.style.display = 'none'; setChip(null, 'Fri åkning'); hideMenu();
-  });
-  $('#menuBtn').addEventListener('click', showMenu); mini.addEventListener('click', showMenu);
+  function startPark() {
+    const [x, z] = fromPark(4, 0); placeAt(x, z, Math.atan2(PD[0], PD[1])); S.run = null; S.armed = null; stopTiming();
+    setChip({ color: 'park', name: 'Snowpark' }, 'Hopp till vänster · rails till höger · halfpipe nederst'); ui.hide();
+    toast('Snowpark', coarse ? 'I luften: HUKA = framåtvolt · BROMS = bakåtvolt · dra = spin' : 'I luften: ↑ framåtvolt · ↓ bakåtvolt · ← → spin · håll Space = grab', 4);
+  }
+  function startAt(x, z, label) { x = clamp(x, 40, WX - 40); z = clamp(z, 40, WZ - 40); const y0 = downhillYaw(x, z); [x, z] = freeSpot(x, z, y0); placeAt(x, z, downhillYaw(x, z)); S.run = S.armed = null; stopTiming(); setChip(null, label || 'Fri åkning'); ui.hide(); }
+  // en plats utan hus runt sig och med fri sikt bakåt för kameran
+  function freeSpot(x, z, yaw) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw), blocked = (px, pz) => { for (const [ox, oz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) if (bodyHit(px + ox, pz + oz, hLin(px + ox, pz + oz) + 0.5)) return true; return false; };
+    for (const back of [0, 6, 12, 18, 26]) for (const side of [0, 7, -7, 14, -14]) {
+      const px = x - sy * back + cy * side, pz = z - cy * back - sy * side;
+      if (!blocked(px, pz) && !bodyHit(px - sy * 9, pz - cy * 9, hLin(px - sy * 9, pz - cy * 9) + 3.5)) return [px, pz];
+    }
+    return [x, z];
+  }
+  function startLift(l) { const back = l.ground ? 6 : l.sp.house[2] * 0.95 + 12; const [x, z] = freeSpot(l.a[0] - Math.sin(l.yaw0) * back, l.a[1] - Math.cos(l.yaw0) * back, l.yaw0); placeAt(x, z, l.yaw0); S.prefLift = l; S.run = S.armed = null; stopTiming(); setChip(null, 'Vid ' + l.label); ui.hide(); }
+
+  // ================= spökåkare =================
+  const ghost = new THREE.Group(); { const gm = new THREE.MeshBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.38, depthWrite: false });
+    const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.75, 4, 10), gm); b.position.y = 1.0; const h = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), gm); h.position.y = 1.62; const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 1.6), gm); s1.position.y = 0.03; ghost.add(b, h, s1); }
+  ghost.visible = false; scene.add(ghost); let ghostPath = null;
+  function prepGhost(r) { ghostPath = progress.ghost(r); }
 
   // ================= styrning =================
   const keymap = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'fwd', KeyW: 'fwd', ArrowDown: 'back', KeyS: 'back', Space: 'jump' };
@@ -864,8 +965,10 @@ async function main() {
   const release = k => { input[k] = 0; if (k === 'fwd') S.flipF = false; if (k === 'back') S.flipB = false; };
   let camMode = 0;
   addEventListener('keydown', e => {
+    if (ui.isOpen()) { if (e.code === 'Escape' || e.code === 'KeyM') { if (started) ui.hide(); e.preventDefault(); } return; }
     if (keymap[e.code]) { if (!e.repeat) press(keymap[e.code]); e.preventDefault(); }
-    if (e.code === 'KeyM' || e.code === 'Escape') { if (menu.classList.contains('hide')) showMenu(); else if (started) hideMenu(); }
+    if (e.code === 'KeyM') ui.show('map');
+    if (e.code === 'Escape') ui.show();
     if (e.code === 'KeyE') useLift();
     if (e.code === 'KeyR') respawn();
     if (e.code === 'KeyC') camMode = (camMode + 1) % 3;
@@ -884,7 +987,20 @@ async function main() {
   let nearLift = null;
   function useLift() {
     if (S.mode === 'lift') { S.liftS = S.lift.total; return; }
-    if (nearLift && S.mode === 'ski' && !S.air) { S.mode = 'lift'; S.lift = nearLift; S.liftS = 0; S.v.set(0, 0, 0); S.timing = false; timerEl.style.display = 'none'; S.armed = null; setChip(null, nearLift.name + ' · tryck E för att hoppa fram'); toast(nearLift.name, 'Ny åktur uppåt'); }
+    if (nearLift && S.mode === 'ski' && !S.air) {
+      if (!nearLift.open) { toast(nearLift.name, nearLift.why, 2); audio.fx.fail(); return; }
+      const l = nearLift; S.mode = 'lift'; S.lift = l; S.liftS = 0; S.liftTow = 0; S.v.set(0, 0, 0); S.armed = null; stopTiming();
+      setChip(null, l.label + ' · ' + (coarse ? 'tryck LIFT' : 'tryck E') + ' för att hoppa fram'); toast(l.label, (l.total / 1000).toFixed(1).replace('.', ',') + ' km · ' + (l.hb - l.ha) + ' höjdmeter · ' + Math.round(l.total / l.v / 60 + 0.5) + ' min');
+      progress.onLift(l); day.lifts++; ui.tutorial('lift'); audio.fx.click();
+    }
+  }
+  function arrive(l) {
+    const back = l.drag ? 8 : 16; let x = l.b[0] + Math.sin(l.yaw1) * back, z = l.b[1] + Math.cos(l.yaw1) * back;
+    [x, z] = freeSpot(x, z, downhillYaw(x, z)); placeAt(x, z, downhillYaw(x, z));
+    let nr = null, bd = 220; RUNS.forEach(r => { const d = Math.hypot(r.pts[0][0] - x, r.pts[0][1] - z); if (d < bd) { bd = d; nr = r; } });
+    if (nr) { S.armed = nr; S.run = nr; prepGhost(nr); setChip(nr, 'Start ' + Math.round(bd) + ' m bort · klockan startar där'); }
+    else setChip(null, 'Fri åkning');
+    ui.onArrive(l);
   }
   function respawn() {
     if (S.mode === 'lift') return;
@@ -892,21 +1008,22 @@ async function main() {
     if (c) { S.crumbs.length = Math.max(0, S.crumbs.length - 6); S.p.set(c[0], hAt(c[0], c[1]), c[1]); S.yaw = c[2]; } else S.p.y = hAt(S.p.x, S.p.z);
     S.v.set(0, 0, 0); S.air = false; S.mode = 'ski'; S.pitch = 0; S.pitchRate = 0; S.spinRate = 0; addTrack(true);
   }
-  function crash(msg) { if (S.mode === 'crash') return; S.mode = 'crash'; S.crashT = 2.3; S.air = false; toast(msg, 'Tillbaka om ett ögonblick'); if (S.timing) { S.timing = false; timerEl.style.display = 'none'; setChip(S.run, 'Åket avbröts'); } }
+  function crash(msg) { if (S.mode === 'crash') return; S.mode = 'crash'; S.crashT = 2.3; S.air = false; audio.fx.crash(); toast(msg, S.timing ? 'Klockan går' : 'Tillbaka om ett ögonblick'); }
 
   // ================= fysik =================
-  const n = new THREE.Vector3(), f = new THREE.Vector3(), vl = new THREE.Vector3(), tmp = new THREE.Vector3(), gt = new THREE.Vector3(), _c = new THREE.Vector3();
+  const n = new THREE.Vector3(), f = new THREE.Vector3(), vl = new THREE.Vector3(), tmp = new THREE.Vector3(), gt = new THREE.Vector3(), _c = new THREE.Vector3(), rel = new THREE.Vector3();
   const PR3 = new THREE.Vector3(PR[0], 0, PR[1]);
   function takeoff() { S.air = true; S.airT = 0; S.spinTot = 0; S.pitchTot = 0; S.pitch = 0; S.pitchRate = 0; S.spinRate = 0; S.grabT = 0; S.flipF = S.flipB = false; S.airUp.copy(n); addTrack(true); }
   function landTrick() {
     const flips = Math.round(Math.abs(S.pitchTot) / TAU), half = Math.round(Math.abs(S.spinTot) / Math.PI), grab = S.grabT > 0.25;
+    progress.onAir(S.airT);
     if (!flips && !half && !grab) { if (S.airT > 0.9) toast('Luftfärd ' + S.airT.toFixed(1).replace('.', ',') + ' s', null, 1.4); return; }
     const parts = [];
     if (flips) parts.push((['', 'dubbel ', 'trippel ', 'fyrdubbel '][Math.min(flips, 4) - 1]) + (S.pitchTot > 0 ? 'frontflip' : 'backflip'));
     if (half) parts.push(half * 180 + (flips ? '' : '°'));
     if (grab) parts.push('grab');
     let pts = half * 90 + flips * 500 + (grab ? 150 : 0) + Math.round(S.airT * 40); if (flips && half) pts = Math.round(pts * 1.5);
-    S.score += pts; updateScore();
+    S.score += pts; updateScore(); progress.onTrick({ flips, half, grab, airT: S.airT }); progress.onParkScore(S.score); audio.fx.ok();
     const name = parts.join(' · '); toast(name.charAt(0).toUpperCase() + name.slice(1), '+' + fmtNum(pts) + ' poäng', 2.2);
   }
   function tryRail() {
@@ -924,21 +1041,21 @@ async function main() {
   }
   function exitRail(pop) {
     const r = S.rail; S.mode = 'ski'; n.set(0, 1, 0); takeoff(); S.railCool = 0.4;
-    if (pop) { S.v.y += 3.6; S.jumpHeld = true; }
+    if (pop) { S.v.y += 3.6; S.jumpHeld = true; audio.fx.pop(); }
     S.yaw = Math.atan2(S.v.x, S.v.z);
-    const pts = Math.round(S.railT * 160) + 60; S.score += pts; updateScore();
+    const pts = Math.round(S.railT * 160) + 60; S.score += pts; updateScore(); progress.onRail(S.railT); progress.onParkScore(S.score);
     toast((r.type === 'box' ? 'Box' : 'Rail') + (S.railSide ? ' slide ' : ' 50-50 ') + S.railT.toFixed(1).replace('.', ',') + ' s', '+' + fmtNum(pts) + ' poäng', 1.8);
   }
+  let crowd = null;
   function physics(dt) {
     S.railCool -= dt;
     if (S.mode === 'lift') {
-      const l = S.lift; S.liftS += dt * (l.type === 'gondola' ? 14 : 10); l.at(S.liftS, 1, S.p); S.p.y -= l.type === 'gondola' ? 3.6 : 2.9; S.yaw = l.yaw;
-      if (S.liftS >= l.total) {
-        if (l.name === 'Parkliften') { const [x, z] = fromPark(4, 0); placeAt(x, z, Math.atan2(PD[0], PD[1])); setChip({ color: 'park', name: 'Snowpark' }, 'Hopp till vänster · rails till höger · halfpipe nederst'); S.armed = S.run = null; return; }
-        const x = l.b[0] + l.dx * 18, z = l.b[1] + l.dz * 18; placeAt(x, z, downhillYaw(x, z));
-        let nr = null, bd = 140; data.runs.forEach(r => { const d = Math.hypot(r.pts[0][0] - x, r.pts[0][1] - z); if (d < bd) { bd = d; nr = r; } });
-        setChip(nr, nr ? 'Startar här i närheten' : 'Fri åkning'); S.armed = nr; S.run = nr;
-      }
+      const l = S.lift; S.liftS += dt * l.v;
+      if (l.drag || l.ground) { l.at(S.liftS, 0, tmp); const yw = l.dirAt(S.liftS), side = l.drag ? 1.1 : 0; S.p.set(tmp.x + Math.cos(yw) * side, l.ground ? tmp.y + (l.sp.carpet ? 0.2 : 0.9) : hAt(tmp.x, tmp.z), tmp.z - Math.sin(yw) * side); S.yaw = yw; }
+      else { l.at(S.liftS, 1, S.p); S.p.y -= l.hang + (l.type === 'gondola' ? 1.0 : l.type === 'cable_car' ? 1.9 : 0.45); S.yaw = l.dirAt(S.liftS); }
+      let ti = 0; while (ti < l.cum.length && l.cum[ti] < S.liftS) ti++;
+      if (ti !== S.liftTow) { if (S.liftTow > 0 && !l.ground && ti < l.cum.length) audio.fx.clack(); S.liftTow = ti; }
+      if (S.liftS >= l.total) arrive(l);
       return;
     }
     if (S.mode === 'crash') { S.crashT -= dt; S.v.multiplyScalar(Math.exp(-2.5 * dt)); S.p.addScaledVector(S.v, dt); S.p.y = hAt(S.p.x, S.p.z); if (S.crashT <= 0) respawn(); return; }
@@ -953,9 +1070,10 @@ async function main() {
       return;
     }
     const steer = clamp(input.l - input.r + input.stick, -1, 1);
-    const sp0 = S.v.length();
+    const sp0 = S.v.length(), wind = sky.wind(S.p.y);
     if (S.air) {
-      S.v.y -= G * dt; S.v.addScaledVector(S.v, -0.5 * 1.2 * 0.45 / 80 * sp0 * dt);
+      rel.subVectors(S.v, wind); const rs = rel.length();
+      S.v.y -= G * dt; S.v.addScaledVector(rel, -0.5 * 1.2 * 0.45 / 80 * rs * dt);
       if (steer) S.spinRate = approach(S.spinRate, steer * 5.6, 26 * dt);
       else { const d = wrapPi(S.yaw - Math.atan2(S.v.x, S.v.z)), da = d - Math.round(d / Math.PI) * Math.PI; S.spinRate = Math.abs(da) < 0.75 ? approach(S.spinRate, -da * 6, 22 * dt) : S.spinRate * Math.exp(-0.3 * dt); }
       S.yaw += S.spinRate * dt; S.spinTot += S.spinRate * dt;
@@ -976,38 +1094,40 @@ async function main() {
         else if (-vn > (pipe ? 17 : 14)) crash('Hård landning!');
         else if (!pipe && mis > 0.95) crash('Snett nedslag!');
         else {
-          landTrick(); if (hs > 2) S.yaw = vy; S.pitch = 0; // landar man switch vänder man direkt framåt S.pitchRate = 0; S.spinRate = 0;
-          S.v.multiplyScalar(1 - clamp(-vn / 45, 0, 0.22));
+          landTrick(); if (hs > 2) S.yaw = vy; S.pitch = 0; S.pitchRate = 0; S.spinRate = 0;
+          S.v.multiplyScalar(1 - clamp(-vn / 45, 0, 0.22)); audio.fx.land(clamp(-vn / 14, 0, 1));
           for (let i = 0; i < 34; i++) emit(S.p.x, S.p.y + 0.1, S.p.z, S.v.x * 0.3 + (Math.random() - .5) * 4, Math.random() * 3, S.v.z * 0.3 + (Math.random() - .5) * 4);
         }
       }
     } else {
       S.tuck += ((input.fwd && !input.back ? 1 : 0) - S.tuck) * Math.min(1, dt * 6);
-      const onPiste = pisteAt(S.p.x, S.p.z) > 0.4, ice = waterAt(S.p.x, S.p.z), pipe = S.park && inPipe(S.p.x, S.p.z);
+      const pv = pisteAt(S.p.x, S.p.z), onPiste = pv > 0.4, ice = waterAt(S.p.x, S.p.z), road = roadAt(S.p.x, S.p.z) > 0.5 && !onPiste, pipe = S.park && inPipe(S.p.x, S.p.z);
+      // lössnö utanför pisten, djupare efter snöfall
+      S.deep = lerp(S.deep, onPiste || ice || road ? 0 : 0.5 + sky.st.p.snow * 0.5, Math.min(1, dt * 3));
       if (S.park) trailNormal(S.p.x, S.p.z, S.v.x, S.v.z, n); else normalAt(S.p.x, S.p.z, n);
       gt.set(0, -G, 0); gt.addScaledVector(n, G * n.y); S.v.addScaledVector(gt, dt); S.v.addScaledVector(n, -S.v.dot(n));
       const sp = S.v.length();
-      // halfpipe: vänd med farten på väggarna
       if (pipe && n.y < 0.9 && Math.hypot(S.v.x, S.v.z) > 1 && Math.sin(S.yaw) * S.v.x + Math.cos(S.yaw) * S.v.z < 0) S.yaw += wrapPi(Math.atan2(S.v.x, S.v.z) - S.yaw) * Math.min(1, dt * 10);
-      S.yaw += steer * lerp(2.3, 1.25, clamp(sp / 30, 0, 1)) * (input.back ? 1.4 : 1) * dt;
+      S.yaw += steer * lerp(2.3, 1.25, clamp(sp / 30, 0, 1)) * (input.back ? 1.4 : 1) * (1 - S.deep * 0.25) * dt;
       f.set(Math.sin(S.yaw), 0, Math.cos(S.yaw)); f.addScaledVector(n, -f.dot(n)).normalize();
-      // skidorna glider åt båda håll längs sin axel: vid baklängesåkning vänds axeln
       let vf = S.v.dot(f); const backw = vf < 0; if (backw) { f.negate(); vf = -vf; }
       vl.copy(S.v).addScaledVector(f, -vf); const lat = vl.length();
       if (lat > 1e-4) {
-        const k = input.back ? 3 : (onPiste ? 10 : 7), grip = ice ? 7 : onPiste ? 15 : 11;
+        const k = input.back ? 3 : (onPiste ? 10 : 7), grip = ice ? 7 : road ? 9 : onPiste ? 15 : 11;
         const dl = Math.min(lat * (1 - Math.exp(-k * dt)), grip * dt), lat2 = lat - dl, slip = Math.atan2(lat, vf + 0.01);
         const eff = input.back ? 0 : 0.95 * clamp(1 - slip / 0.55, 0, 1);
         vf = Math.sqrt(vf * vf + (lat * lat - lat2 * lat2) * eff);
         S.v.copy(f).multiplyScalar(vf).addScaledVector(vl, lat2 / lat);
         S.slip = lerp(S.slip, lat2 + (1 - eff) * dl / dt * 0.15, 0.2);
-      } else S.slip *= 0.8;
-      // åker baklänges långsamt: vänd runt
+        S.carve = lerp(S.carve, clamp(dl / dt / 6, 0, 1) * eff, 0.2);
+      } else { S.slip *= 0.8; S.carve *= 0.9; }
       if (backw && vf > 0.5 && sp < 4 && !steer) S.yaw += wrapPi(Math.atan2(S.v.x, S.v.z) - S.yaw) * Math.min(1, dt * 1.5);
       const spd = S.v.length();
       if (spd > 1e-3) {
-        const mu = ice ? 0.022 : onPiste ? 0.045 : 0.075, cda = lerp(0.6, 0.27, S.tuck) + (input.back ? 0.25 : 0);
-        let dec = mu * G * Math.max(n.y, 0.2) + 0.5 * 1.2 * cda / 80 * spd * spd + (onPiste ? 0 : 0.0007 * spd * spd);
+        const fresh = sky.st.p.snow * 0.01;
+        const mu = ice ? 0.022 : road ? 0.3 : onPiste ? 0.045 + fresh : 0.075, cda = lerp(0.6, 0.27, S.tuck) + (input.back ? 0.25 : 0);
+        rel.subVectors(S.v, wind); const rs = rel.length(), along = rel.dot(S.v) / spd;
+        let dec = mu * G * Math.max(n.y, 0.2) + 0.5 * 1.2 * cda / 80 * rs * along + S.deep * (0.0016 * spd * spd + 0.6);
         if (input.back) dec += 5.5; dec += Math.min(S.slip, 4) * (pipe ? 0.12 : 0.35);
         S.v.multiplyScalar(Math.max(0, spd - dec * dt) / spd);
       }
@@ -1015,25 +1135,28 @@ async function main() {
       S.p.addScaledVector(S.v, dt);
       const gh = hAt(S.p.x, S.p.z), gap = S.p.y - gh, aReq = gap > 0 ? 2 * gap / (dt * dt) : 0;
       S.aReq = lerp(S.aReq, aReq, 0.35);
-      if (input.jump && !S.jumpHeld) { takeoff(); S.v.addScaledVector(n, 4.6); S.jumpHeld = true; }
+      if (input.jump && !S.jumpHeld) { takeoff(); S.v.addScaledVector(n, 4.6); S.jumpHeld = true; ui.tutorial('air'); }
       else if (gap > 0.03 && S.aReq > G * n.y * 1.05 && spd > 6) {
         takeoff();
-        if (pipe) { // håll åkaren över röret
-          const [, pv] = toPark(S.p.x, S.p.z), out = S.v.dot(PR3) * Math.sign(pv - PIPE.v);
-          if (out > 0) S.v.addScaledVector(PR3, -Math.sign(pv - PIPE.v) * out * 1.15);
-        }
+        if (pipe) { const [, pv2] = toPark(S.p.x, S.p.z), out = S.v.dot(PR3) * Math.sign(pv2 - PIPE.v); if (out > 0) S.v.addScaledVector(PR3, -Math.sign(pv2 - PIPE.v) * out * 1.15); }
       }
       else { S.p.y = gh; if (S.park) trailNormal(S.p.x, S.p.z, S.v.x, S.v.z, n); else normalAt(S.p.x, S.p.z, n); const s0 = S.v.length(); S.v.addScaledVector(n, -S.v.dot(n)); const s1 = S.v.length(); if (s1 > 1e-4) S.v.multiplyScalar(lerp(s1, s0, 0.985) / s1); }
-      const sprayAmt = (input.back ? 1 : 0) + clamp(S.slip / 3, 0, 1) + (onPiste ? 0 : clamp(spd / 30, 0, 0.7));
-      if (spd > 3 && Math.random() < sprayAmt * 0.9) { const rx = Math.cos(S.yaw), rz = -Math.sin(S.yaw), side = steer >= 0 ? -1 : 1;
-        for (let i = 0; i < 2; i++) emit(S.p.x + rx * 0.2 * side, S.p.y + 0.05, S.p.z + rz * 0.2 * side, S.v.x * 0.35 + rx * side * 2 + (Math.random() - .5) * 2, 1 + Math.random() * 2.2, S.v.z * 0.35 + rz * side * 2 + (Math.random() - .5) * 2); }
+      const sprayAmt = (input.back ? 1 : 0) + clamp(S.slip / 3, 0, 1) + S.deep * clamp(spd / 20, 0, 1.2);
+      if (spd > 3 && Math.random() < sprayAmt * 0.45) { const rx = Math.cos(S.yaw), rz = -Math.sin(S.yaw), side = steer >= 0 ? -1 : 1;
+        for (let i = 0; i < 2 + (S.deep > 0.3 ? 2 : 0); i++) emit(S.p.x + rx * 0.2 * side, S.p.y + 0.05, S.p.z + rz * 0.2 * side, S.v.x * 0.35 + rx * side * 2 + (Math.random() - .5) * 2, 1 + Math.random() * (2.2 + S.deep * 2), S.v.z * 0.35 + rz * side * 2 + (Math.random() - .5) * 2); }
       S.trackD += spd * dt; if (S.trackD > 0.8 && S.mode === 'ski' && !S.air) { S.trackD = 0; addTrack(false); }
     }
     if (!input.jump) S.jumpHeld = false;
     const [pu, pv] = toPark(S.p.x, S.p.z); S.park = pu > -10 && pu < PL + 10 && Math.abs(pv) < PH + 10;
     if (S.park && S.mode === 'ski') tryRail();
-    if (S.p.x < 15 || S.p.x > WX - 15 || S.p.z < 15 || S.p.z > WZ - 15) { S.p.x = clamp(S.p.x, 15, WX - 15); S.p.z = clamp(S.p.z, 15, WZ - 15); S.v.multiplyScalar(-0.3); }
-    if (S.mode === 'ski' && treeHit(S.p.x, S.p.z, S.p.y)) { if (S.v.length() > 4.5) crash('Rakt in i en gran!'); else S.v.multiplyScalar(-0.2); }
+    if (S.p.x < 20 || S.p.x > WX - 20 || S.p.z < 20 || S.p.z > WZ - 20) { S.p.x = clamp(S.p.x, 20, WX - 20); S.p.z = clamp(S.p.z, 20, WZ - 20); S.v.multiplyScalar(-0.3); }
+    if (S.mode === 'ski') {
+      if (treeHit(S.p.x, S.p.z, S.p.y)) { if (S.v.length() > 4.5) crash('Rakt in i en gran!'); else S.v.multiplyScalar(-0.2); }
+      const b = bodyHit(S.p.x, S.p.z, S.p.y + 0.5);
+      if (b) { if (S.v.length() > 5) crash(b.kind === 'hus' ? 'In i en husvägg!' : 'In i liftstationen!'); else { S.p.addScaledVector(S.v, -dt * 1.5); S.v.multiplyScalar(-0.2); } }
+      for (const t of towerList) { const dx = S.p.x - t[0], dz = S.p.z - t[1]; if (dx * dx + dz * dz < t[2] * t[2] + 0.1) { if (S.v.length() > 4) crash('In i en liftstolpe!'); else S.v.multiplyScalar(-0.3); break; } }
+      if (crowd && crowd.hit(S.p, S.v)) crash('Krock med en annan åkare!');
+    }
   }
 
   // ================= kamera =================
@@ -1044,30 +1167,32 @@ async function main() {
     camDir.lerp(want, 1 - Math.exp(-dt * (S.air ? 1.5 : 3))).normalize();
     const dist = [8.5, 4.6, 0][camMode], hgt = [3.4, 2, 1.65][camMode];
     let target;
-    if (S.mode === 'lift') target = tmp.copy(S.p).addScaledVector(camDir, -10).add(_v.set(S.lift.rx * 9, 4, S.lift.rz * 9));
+    if (S.mode === 'lift') { const yw = S.yaw, ox = Math.cos(yw), oz = -Math.sin(yw); target = tmp.copy(S.p).addScaledVector(camDir, -10).add(_v.set(ox * 9, 4, oz * 9)); }
     else target = tmp.copy(S.p).addScaledVector(camDir, -dist).setY(S.p.y + hgt);
     if (camMode === 2 && S.mode !== 'lift') target.addScaledVector(camDir, 0.3);
+    for (let i = 0; i < 6 && bodyHit(target.x, target.z, target.y); i++) target.lerp(_c.set(S.p.x, S.p.y + 1.7, S.p.z), 0.35);
     const minY = hAt(target.x, target.z) + 1.4; if (target.y < minY) target.y = minY;
-    if (camInit) { camPos.copy(target); camInit = false; } else camPos.lerp(target, camMode === 2 ? 1 : 1 - Math.exp(-dt * 7));
+    if (camInit) { camPos.copy(target); camInit = false; } else camPos.lerp(target, camMode === 2 ? 1 : 1 - Math.exp(-dt * (SET.motion ? 7 : 4)));
     camera.position.copy(camPos);
     camLook.copy(S.p).addScaledVector(camDir, camMode === 2 ? 20 : 4.5); camLook.y += camMode === 2 ? 0.6 : 1.3; camera.lookAt(camLook);
-    camera.fov = lerp(camera.fov, 60 + clamp(sp / 35, 0, 1) * 14, 0.05); camera.updateProjectionMatrix();
-    // skuggkameran följer åkaren, låst till texelrutnätet
-    const tx = Q.shadowR * 2 / Q.shadow; sun.target.position.set(Math.round(S.p.x / tx) * tx, Math.round(S.p.y / tx) * tx, Math.round(S.p.z / tx) * tx); sun.position.copy(sun.target.position).addScaledVector(SUN, 400);
-    sk.root.visible = (camMode !== 2 || S.mode === 'crash') && !(S.mode === 'lift' && S.lift.type === 'gondola');
+    camera.fov = lerp(camera.fov, SET.motion ? 60 + clamp(sp / 35, 0, 1) * 14 : 62, 0.05); camera.updateProjectionMatrix();
+    const tx = Q.shadowR * 2 / Q.shadow; sun.target.position.set(Math.round(S.p.x / tx) * tx, Math.round(S.p.y / tx) * tx, Math.round(S.p.z / tx) * tx); sun.position.copy(sun.target.position).addScaledVector(sky.SUN, 400);
+    sk.root.visible = (camMode !== 2 || S.mode === 'crash') && !(S.mode === 'lift' && (S.lift.type === 'gondola' || S.lift.type === 'cable_car' || S.lift.type === 'funicular'));
   }
 
   // ================= pose =================
   const qb = new THREE.Quaternion(), mb = new THREE.Matrix4(), right = new THREE.Vector3(), upv = new THREE.Vector3();
   function pose(dt, time) {
     sk.root.position.copy(S.p);
-    rideChair.visible = rideGond.visible = false;
+    Object.values(rideCar).forEach(m => m.visible = false);
     const k = 1 - Math.exp(-dt * 12);
     if (S.mode === 'lift') {
-      const car = S.lift.type === 'gondola' ? rideGond : rideChair; car.visible = true; car.position.copy(S.p); car.position.y += S.lift.type === 'gondola' ? 1.0 : 0.45; car.rotation.set(0, S.yaw, 0);
+      const l = S.lift;
+      if (l.type === 'chair_lift') { const car = rideCar.chair; car.visible = true; car.position.copy(S.p); car.position.y += 0.45; car.rotation.set(0, S.yaw, 0); }
       sk.root.quaternion.setFromAxisAngle(_up, S.yaw); sk.pivot.rotation.set(0, 0, 0); sk.body.rotation.set(0, 0, 0); sk.lean.rotation.set(0, 0, 0);
-      setLimbs(0.9, 0.1, 0, 0, time, true); return;
+      setLimbs(l.drag || l.ground ? 0.25 : 0.9, 0.1, 0, 0, time, !(l.drag || l.ground)); if (l.drag) { sk.arms[1].sh.rotation.set(-2.6, 0, 0.2); } return;
     }
+    sk.root.position.y -= S.deep * 0.14;
     normalAt(S.p.x, S.p.z, n);
     upv.copy(S.air ? S.airUp : S.mode === 'grind' ? _up : n);
     f.set(Math.sin(S.yaw), 0, Math.cos(S.yaw)); f.addScaledVector(upv, -f.dot(upv)).normalize();
@@ -1097,58 +1222,106 @@ async function main() {
     });
   }
 
+  // ================= tid, gränssnitt, folk =================
+  const timeModes = { morgon: 8.75, formiddag: 10.5, middag: 12.25, eftermiddag: 14.5, kvall: 17.6 };
+  function applyTimeSetting() { if (SET.time === 'auto') sky.st.rate = 20; else { sky.st.rate = 0; sky.st.clock = timeModes[SET.time] || 10.5; } }
+  function applyWeatherSetting() { sky.setWeather(SET.weather, true); }
+  sky.seedDay(Math.floor(Date.now() / 86400000)); sky.st.clock = 9.25; applyTimeSetting(); applyWeatherSetting();
+  let started = false;
+  const W = { THREE, scene, camera, shuttleS, data, RUNS, LINKS, lifts, hAt, hLin, normalAt, pisteAt, nearestRun, WX, WZ, S, sky, progress, audio, store, SET, saveSet, QUAL, qKey, Q, COLORS, LEVEL, fmtTime, fmtNum, coarse,
+    landPx, lidx, aoAt, fromPark, toPark, PK, lerp, clamp, rng,
+    actions: { startRun, startPark, startAt, startLift, applyTimeSetting, applyWeatherSetting, setQuality: k => { store.set('are-q', k); location.reload(); }, resume: () => {} },
+    get started() { return started; }, set started(v) { started = v; } };
+  mark('före ui');
+  const ui = createUI(W); mark('ui');
+  crowd = createCrowd(W); W.crowdQ = l => crowd.queueLen(l); mark('folk');
+
   // ================= huvudloop =================
-  let last = performance.now(), simTime = 0, hudT = 0, nearT = 0, lastPrompt = null;
+  let last = performance.now(), simTime = 0, hudT = 0, nearT = 0, lastPrompt = null, statusT = 0, tileT = 0, wxT = 0, dayEnded = false;
+  const lastP = new THREE.Vector3();
   function frame(now) {
     requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    U.time.value = now / 1000;
-    if (!paused && !api.freeze) {
-      simTime += dt;
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = Math.max(last, now);
+    update(dt);
+    if (composer) composer.render(dt); else renderer.render(scene, camera);
+  }
+  let clockT = 0;
+  function update(dt) {
+    clockT += dt; U.time.value = clockT;
+    const running = !ui.isOpen() && !api.freeze;
+    if (running) {
+      simTime += dt; lastP.copy(S.p);
       const steps = Math.ceil(dt / (1 / 120)); for (let i = 0; i < steps; i++) physics(dt / steps);
+      const ds = Math.hypot(S.p.x - lastP.x, S.p.z - lastP.z), dh = S.p.y - lastP.y;
+      if (ds < 50) { progress.tick(dt, { mode: S.mode, ds: S.mode === 'lift' ? 0 : ds, dh: S.mode === 'lift' ? 0 : dh, speed: S.mode === 'lift' ? 0 : S.v.length(), h: S.p.y }); if (S.mode !== 'lift') { day.dist += ds; if (dh < 0) day.vert -= dh; day.top = Math.max(day.top, S.v.length() * 3.6); } }
+      ui.tick(dt, input);
       S.crumbT += dt; if (S.crumbT > 0.5 && S.mode === 'ski' && !S.air && S.v.length() > 1) { S.crumbT = 0; S.crumbs.push([S.p.x, S.p.z, S.yaw]); if (S.crumbs.length > 60) S.crumbs.shift(); }
       if (S.armed && S.mode === 'ski') {
         const r = S.armed, d0 = Math.hypot(S.p.x - r.pts[0][0], S.p.z - r.pts[0][1]);
-        if (d0 > 18 && d0 < 90) { S.timing = true; S.run = r; S.t0 = simTime; S.armed = null; S.offT = 0; timerEl.style.display = 'block'; setChip(r, LEVEL[r.color] + (best[r.name] ? ' · rekord ' + fmtTime(best[r.name]) : '')); }
-        else if (d0 >= 90) S.armed = null;
+        if (d0 > 14 && d0 < 60 && nearestRun(S.p.x, S.p.z, 25)?.r === r) { S.timing = true; S.run = r; S.t0 = simTime; S.armed = null; S.offT = 0; S.ghostRec = [[S.p.x, S.p.z]]; S.ghostT = 0; timerEl.style.display = 'block'; const b = progress.P.best[r.key]; setChip(r, LEVEL[r.color] + (b ? ' · rekord ' + fmtTime(b) : '')); if (ghostPath) ghost.visible = true; }
+        else if (d0 >= 240) S.armed = null;
       }
       if (S.timing) {
         const r = S.run, t = simTime - S.t0; timerEl.textContent = fmtTime(t); const e = r.pts[r.pts.length - 1];
+        S.ghostT += dt; if (S.ghostT >= 0.1) { S.ghostT -= 0.1; S.ghostRec.push([S.p.x, S.p.z]); }
+        if (ghostPath) { const fi = t * 10, i0 = Math.min(ghostPath.length - 1, Math.floor(fi)), i1 = Math.min(ghostPath.length - 1, i0 + 1), a = fi - Math.floor(fi), gx = lerp(ghostPath[i0][0], ghostPath[i1][0], a), gz = lerp(ghostPath[i0][1], ghostPath[i1][1], a); ghost.position.set(gx, hAt(gx, gz), gz); ghost.rotation.y = Math.atan2(ghostPath[i1][0] - ghostPath[i0][0], ghostPath[i1][1] - ghostPath[i0][1]); }
         if (Math.hypot(S.p.x - e[0], S.p.z - e[1]) < 35) {
-          S.timing = false; const rec = !best[r.name] || t < best[r.name]; if (rec) { best[r.name] = t; store.set('are-best', best); }
-          toast('Mål! ' + fmtTime(t), rec ? 'Nytt rekord i ' + r.name : 'Rekord ' + fmtTime(best[r.name]), 4); setChip(r, 'I mål · ' + fmtTime(t));
-          const b = runList.querySelector(`button[data-run="${CSS.escape(r.name)}"] .m`); if (b) b.textContent = runMeta(r);
+          const res = progress.onRunFinish(r, t); day.runs.add(r.key);
+          if (res.rec) progress.saveGhost(r, S.ghostRec);
+          stopTiming('I mål · ' + fmtTime(t)); audio.fx[res.rec ? 'ach' : 'ok']();
+          toast('Mål! ' + fmtTime(t), res.rec ? (res.prev ? 'Nytt rekord, ' + (res.prev - t).toFixed(1).replace('.', ',') + ' s snabbare' : 'Första tiden i ' + r.name) : 'Rekord ' + fmtTime(progress.P.best[r.key]) + ' (+' + (t - progress.P.best[r.key]).toFixed(1).replace('.', ',') + ' s)', 4);
+          ui.refresh();
         } else if ((nearT += dt) > 0.25) {
           nearT = 0; let md = 1e9; for (let k = 0; k < r.pts.length; k += 2) md = Math.min(md, Math.hypot(r.pts[k][0] - S.p.x, r.pts[k][1] - S.p.z));
-          S.offT = md > 110 ? S.offT + 0.25 : 0; if (S.offT > 3) { S.timing = false; timerEl.style.display = 'none'; toast('Utanför banan', 'Tidtagningen stoppad'); setChip(r, 'Diskad'); }
+          S.offT = md > 110 ? S.offT + 0.25 : 0; if (S.offT > 3) { stopTiming('Diskad'); toast('Utanför banan', 'Tidtagningen stoppad'); }
+          if (ghostPath) { let gi = 0, gd = 1e9; for (let k = 0; k < ghostPath.length; k += 3) { const d = Math.hypot(ghostPath[k][0] - S.p.x, ghostPath[k][1] - S.p.z); if (d < gd) { gd = d; gi = k; } } if (gd < 40) { const diff = t - gi / 10; splitEl.style.display = 'block'; splitEl.textContent = (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(1).replace('.', ','); splitEl.className = diff > 0 ? 'behind' : 'ahead'; } }
         }
       }
-      nearLift = null; if (S.mode === 'ski' && !S.air) for (const l of lifts) if (Math.hypot(S.p.x - l.a[0], S.p.z - l.a[1]) < 26) nearLift = l;
-      const pr = S.mode === 'lift' ? 'Hoppa fram till toppen' : nearLift ? 'Åk ' + nearLift.name : '';
-      if (pr !== lastPrompt) { lastPrompt = pr; promptEl.style.display = pr ? 'block' : 'none'; promptEl.textContent = ''; if (pr) { const b = document.createElement('b'); b.textContent = 'E'; promptEl.append(b, pr); } bLift.style.display = pr ? 'block' : 'none'; }
+      // utforskning och vilken backe man åker i
+      if ((statusT += dt) > 0.25) {
+        statusT = 0;
+        const nr = S.mode === 'ski' && !S.air ? nearestRun(S.p.x, S.p.z, 6) : null;
+        if (S.mode === 'ski' && !S.air && S.v.length() > 2) runsAt(S.p.x, S.p.z, 4, o => { if (S.v.x * o.dirx + S.v.z * o.dirz > 0) progress.visitSeg(o.r, o.along); });
+        const [pu, pv] = toPark(S.p.x, S.p.z), inPark = pu > -6 && pu < PL + 6 && Math.abs(pv) < PH + 6;
+        const on = inPark ? 'park' : nr ? nr.r : null;
+        if (on !== S.onRun && !S.timing && !S.armed && S.mode === 'ski') { S.onRun = on; if (on === 'park') setChip({ color: 'park', name: 'Snowpark' }, 'Hopp till vänster · rails till höger · halfpipe nederst'); else if (on) setChip(on, LEVEL[on.color] + ' · ' + Math.round(progress.explFrac(on) * 100) + ' % utforskad'); }
+        updateLiftStatus();
+      }
+      nearLift = null;
+      if (S.mode === 'ski' && !S.air) { let bd = 1e9; for (const l of lifts) { const d = Math.hypot(S.p.x - l.a[0], S.p.z - l.a[1]) - (l === S.prefLift ? 15 : 0); if (d < (l.drag || l.ground ? 18 : 30) && d < bd) { bd = d; nearLift = l; } } }
+      if (S.prefLift && Math.hypot(S.p.x - S.prefLift.a[0], S.p.z - S.prefLift.a[1]) > 80) S.prefLift = null;
+      const pr = S.mode === 'lift' ? 'Hoppa fram till toppen' : nearLift ? (nearLift.open ? 'Åk ' + nearLift.label : nearLift.label + ': ' + nearLift.why.toLowerCase()) : '';
+      if (pr !== lastPrompt) { lastPrompt = pr; promptEl.style.display = pr ? 'block' : 'none'; promptEl.textContent = ''; if (pr) { const b = document.createElement('b'); b.textContent = coarse ? 'LIFT' : 'E'; promptEl.append(b, pr); } bLift.style.display = pr ? 'block' : 'none'; }
       updateTrees(S.p.x, S.p.z, false);
+      if (SET.time === 'auto' && sky.st.clock > 17.5 && !dayEnded) { dayEnded = true; ui.dayOver({ dist: day.dist, vert: day.vert, top: day.top, runs: day.runs.size, lifts: day.lifts }); }
     }
+    if ((tileT += dt) > 0.2) { tileT = 0; updateTiles(camera.position.x, camera.position.z); }
     for (let i = 0; i < SPN; i++) if (spLife[i] > 0) { spLife[i] -= dt; spVel[i * 3 + 1] -= 6 * dt; spPos[i * 3] += spVel[i * 3] * dt; spPos[i * 3 + 1] += spVel[i * 3 + 1] * dt; spPos[i * 3 + 2] += spVel[i * 3 + 2] * dt; if (spLife[i] <= 0) spPos[i * 3 + 1] = -9999; }
     spGeo.attributes.position.needsUpdate = true;
-    for (let i = 0; i < SFN; i++) { let y = sf[i * 3 + 1] - dt * 0.35; if (y < 0) y += 50; sf[i * 3 + 1] = y; sf[i * 3] += Math.sin(simTime * 0.5 + i) * dt * 0.3; }
-    sfGeo.attributes.position.needsUpdate = true;
+    dustMat.opacity = (1 - sky.st.p.cover) * (1 - U.night.value);
+    if (dustMat.opacity > 0.05) { for (let i = 0; i < SFN; i++) { let y = sf[i * 3 + 1] - dt * 0.35; if (y < 0) y += 50; sf[i * 3 + 1] = y; sf[i * 3] += Math.sin(simTime * 0.5 + i) * dt * 0.3; } sfGeo.attributes.position.needsUpdate = true; }
     dust.position.set(Math.floor(camera.position.x / 100) * 100, camera.position.y - 20, Math.floor(camera.position.z / 100) * 100);
-    animateLifts(simTime); pose(dt, simTime); updateCamera(dt); sky.position.copy(camera.position);
-    if ((hudT += dt) > 0.08) { hudT = 0; spdEl.firstChild.nodeValue = S.mode === 'lift' ? 0 : Math.round(S.v.length() * 3.6); altEl.textContent = fmtNum(S.p.y) + ' m ö.h.'; drawMini(); }
+    for (const l of lifts) { l.tPrev = l.t; if (l.open && running) l.t += dt; }
+    animateLifts(camera.position.x, camera.position.z, dt); if (crowd) crowd.update(running ? dt : 0, simTime);
+    pose(dt, simTime); if (!api.camHold) updateCamera(dt); sky.update(dt, camera, running);
+    if ((hudT += dt) > 0.08) { hudT = 0; spdEl.firstChild.nodeValue = S.mode === 'lift' ? 0 : Math.round(S.v.length() * 3.6); altEl.textContent = fmtNum(S.p.y) + ' m ö.h.'; ui.drawMini(); }
+    if ((wxT += dt) > 1) { wxT = 0; wxEl.textContent = sky.fmtClock() + ' · ' + sky.weatherName() + ' · ' + Math.round(sky.st.p.wind) + ' m/s'; }
     if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.style.opacity = 0; }
-    if (audio) {
-      const sp = S.mode === 'ski' ? S.v.length() : 0, t = audio.ac.currentTime;
-      audio.wind.g.gain.setTargetAtTime(clamp(sp / 40, 0, 1) ** 1.6 * 0.5 + (S.air ? 0.05 : 0), t, 0.1); audio.wind.fl.frequency.setTargetAtTime(300 + sp * 22, t, 0.1);
-      audio.scrape.g.gain.setTargetAtTime(S.mode === 'ski' && !S.air ? clamp(S.slip / 5 + (input.back && sp > 2 ? 0.4 : 0), 0, 0.6) * 0.25 : 0, t, 0.05);
-      audio.grind.g.gain.setTargetAtTime(S.mode === 'grind' ? 0.12 : 0, t, 0.03);
+    if (audio.ready()) {
+      const spd = S.mode === 'ski' || S.mode === 'grind' ? S.v.length() : 0; let ln = 0;
+      for (const l of lifts) { if (l.ground || !l.open) continue; const d = Math.min(Math.hypot(S.p.x - l.a[0], S.p.z - l.a[1]), Math.hypot(S.p.x - l.b[0], S.p.z - l.b[1])); if (d < 80) ln = Math.max(ln, 1 - d / 80); }
+      audio.update({ speed: spd, air: S.air, ground: S.mode === 'ski' && !S.air, slip: S.slip, brake: input.back && spd > 2, carve: S.carve, grind: S.mode === 'grind', lift: S.mode === 'lift' && !S.lift.ground ? 1 : 0, liftNear: running ? ln : 0, wind: sky.st.p.wind * (S.p.y > 900 ? 1 : 0.6) });
     }
-    if (composer) composer.render(dt); else renderer.render(scene, camera);
   }
-  function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); } }
+  function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); } ui.resize(); }
   addEventListener('resize', resize); resize();
-  const st = data.runs[0]; placeAt(st.pts[0][0], st.pts[0][1], Math.atan2(st.pts[5][0] - st.pts[0][0], st.pts[5][1] - st.pts[0][1])); S.run = st; setChip(st, 'Välj backe');
-  updateScore(); loadEl.remove(); drawBigMap();
-  const api = window.__are = { freeze: false, S, input, placeAt, setCam: m => { camMode = m; }, camera, startRun, startPark, data, toPark, fromPark, hAt, press, release, sim: t => { for (let i = 0; i < t * 120; i++) { physics(1 / 120); if (i % 60 === 0) updateTrees(S.p.x, S.p.z, false); } } };
-  requestAnimationFrame(frame);
+  W.newDay = () => { dayEnded = false; Object.assign(day, { dist: 0, vert: 0, top: 0, runs: new Set(), lifts: 0 }); sky.seedDay(Math.floor(Math.random() * 1e6)); sky.st.clock = 8.6; applyWeatherSetting(); };
+  const kab = lifts.find(l => l.type === 'cable_car') || lifts[0];
+  const st = RUNS.find(r => r.name.startsWith('Störtloppet')) || RUNS[0];
+  placeAt(st.pts[0][0], st.pts[0][1], Math.atan2(st.pts[3][0] - st.pts[0][0], st.pts[3][1] - st.pts[0][1])); S.run = st; setChip(st, 'Välj backe');
+  updateScore(); loadEl.remove(); ui.show();
+  const api = window.__are = { tiles, marks, step: dt => update(dt), freeze: false, S, input, placeAt, setCam: m => { camMode = m; }, camera, startRun, startPark, startLift, startAt, data, lifts, RUNS, toPark, fromPark, hAt, press, release, sky, progress, ui, crowd: () => crowd, nearestRun, useLift, kab, pisteAt, hBase, renderer,
+    sim: t => { for (let i = 0; i < t * 120; i++) { physics(1 / 120); if (i % 60 === 0) updateTrees(S.p.x, S.p.z, false); } } };
+  requestAnimationFrame(t => { frame(t); mark('första bild'); });
 }
 main().catch(e => { showErr('Kunde inte starta: ' + e.message); console.error(e); });

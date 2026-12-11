@@ -4,116 +4,233 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Åre skidspel</title>
-<meta name="claude:search" content="Ett 3D-skidspel i webbläsaren på en fjällsluttning byggd av riktig höjddata och satellitdata över skog och bebyggelse. Man väljer en backe, åker utför med carving, hopp och hukning, tar liftar upp igen och kör på tid. Snöiga granar och fjällbjörkar, hus med fönster och snötak, liftar och en snowpark med hopp, rails och halfpipe där man gör volter, spins och grabs för poäng. Liknar klassiska alpina skidspel och freestyle-spel.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Barlow:wght@400;600&display=swap">
+<meta name="claude:search" content="Ett 3D-skidspel i webbläsaren över Åre i Jämtland, byggt på riktig höjddata (Copernicus), satellitdata över skog och vatten (ESA WorldCover) och OpenStreetMap: 47 riktiga liftar och 79 namngivna backar i Åre by, Högzonen, Björnen, Sadeln, Rödkullen, Ullådalen, Tegefjäll och Duved, med hus, vägar, restauranger och toppar. Dygnsrytm med solens bana och bergsskuggor, väder med snöfall och moln, andra åkare och liftköer, en interaktiv pistkarta med ruttplanering, tidtagning mot spökåkare, utmaningar, statistik och en snowpark med volter och rails.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600&display=swap">
 <style>
 /*
-VOICE: crisp alpine race day, a bit of World Cup broadcast graphics.
-IDEA: the mountain itself, framed like a TV ski-race timing overlay and a trail-map board at the lift.
-PICTURE: full-screen live 3D mountain; a hand-made trail map with real hillshade in the menu.
-COLOUR and TYPE: snow white, deep fjäll-night blue #0b1f3a, race red #e03a2f; Barlow Condensed for timing, Barlow for text.
-LAYOUT: 3D fills the screen; timing chip top-left, minimap top-right, speed bottom-left, touch controls bottom.
+VOICE: crisp alpine race day, a bit of World Cup broadcast graphics, and the printed trail-map board at the lift.
+COLOUR and TYPE: snow white, deep fjäll-night blue #0b1f3a, race red #e03a2f, piste colours only for pistes; Barlow Condensed for numbers and names, Barlow for text.
+LAYOUT: 3D fills the screen; run chip top-left, clock/weather top-centre, minimap top-right, speed bottom-left. Menu is a full-screen board with tabs.
 */
-:root{--night:#0b1f3a;--snow:#f4f8fc;--red:#e03a2f;--ink:#0b1f3a;--glass:rgba(11,31,58,.72);color-scheme:dark}
+:root{--night:#0b1f3a;--night2:#132b4d;--night3:#1b3760;--snow:#f4f8fc;--mute:rgba(244,248,252,.68);--line:rgba(255,255,255,.14);--red:#e03a2f;--amber:#f08a1c;--glass:rgba(11,31,58,.74);color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden;background:#9cc3e6;font:16px/1.45 Barlow,system-ui,sans-serif;color:var(--snow);-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit}
 canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-.cond{font-family:"Barlow Condensed","Arial Narrow",sans-serif}
-#hud{position:fixed;inset:0;pointer-events:none;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
-#chip{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;align-items:stretch;background:var(--glass);border-radius:6px;overflow:hidden;backdrop-filter:blur(6px)}
-#chip .dot{width:10px}
-#chip{max-width:calc(100% - 220px)}
+/* ---------------- HUD ---------------- */
+#hud{position:fixed;inset:0;pointer-events:none}
+.inmenu #hud{visibility:hidden}
+#chip{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;align-items:stretch;background:var(--glass);border-radius:6px;overflow:hidden;max-width:calc(100% - 230px)}
+#chip .dot{width:10px;flex:none}
 #chip .txt{padding:6px 12px 6px 10px;min-width:0}
-#runName{font:700 20px/1.1 "Barlow Condensed",sans-serif;letter-spacing:.02em}
-#runSub{font-size:13px;opacity:.8}
-#score{position:absolute;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 62px);background:#f08a1c;color:#0b1f3a;border-radius:6px;padding:4px 10px;font:800 18px/1.2 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;display:none}
-#timer{font:800 30px/1 "Barlow Condensed",sans-serif;padding:8px 12px;background:var(--red);display:none;font-variant-numeric:tabular-nums}
-#mini{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:168px;height:168px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 4px 18px rgba(0,0,0,.3);pointer-events:auto;cursor:pointer}
-#speed{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));text-shadow:0 2px 10px rgba(0,0,0,.45)}
-#spd{font:800 64px/0.9 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+#runName{font:700 20px/1.1 "Barlow Condensed",sans-serif;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#runSub{font-size:13px;color:var(--mute)}
+#timer{font:800 30px/1 "Barlow Condensed",sans-serif;padding:8px 12px;background:var(--red);display:none;font-variant-numeric:tabular-nums;align-self:stretch;flex:none}
+#split{font:700 18px/1 "Barlow Condensed",sans-serif;padding:8px 10px;display:none;flex:none;align-self:center;font-variant-numeric:tabular-nums}
+#split.ahead{color:#7de28f}#split.behind{color:#ff9d8f}
+#score{position:absolute;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 62px);background:var(--amber);color:var(--night);border-radius:6px;padding:4px 10px;font:800 18px/1.2 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;display:none}
+#wx{position:absolute;left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);background:var(--glass);border-radius:20px;padding:4px 12px;font:600 15px/1.3 "Barlow Condensed",sans-serif;letter-spacing:.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+#route{position:absolute;left:50%;top:calc(max(12px,env(safe-area-inset-top)) + 34px);transform:translateX(-50%);background:var(--snow);color:var(--night);border-radius:6px;padding:5px 12px 5px 8px;font:700 17px/1.2 "Barlow Condensed",sans-serif;display:none;align-items:center;gap:8px;white-space:nowrap;max-width:min(520px,calc(100% - 24px))}
+#route svg{flex:none}
+#route .rt{overflow:hidden;text-overflow:ellipsis}
+#route small{font-weight:600;opacity:.65;margin-left:6px}
+#mini{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:168px;height:168px;border-radius:50%;border:3px solid rgba(255,255,255,.9);pointer-events:auto;cursor:pointer;background:#e9eef3}
+#menuBtn{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 178px);pointer-events:auto;background:var(--glass);border:0;border-radius:20px;padding:8px 14px;font:700 15px "Barlow Condensed",sans-serif;min-height:40px;cursor:pointer;letter-spacing:.03em}
+#speed{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));text-shadow:0 2px 10px rgba(0,0,0,.4)}
+#spd{font:800 64px/.9 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
 #spd small{font-size:22px;font-weight:700;margin-left:4px}
-#alt{font:600 17px/1.2 "Barlow Condensed",sans-serif;opacity:.95}
-#toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);text-align:center;font:800 clamp(28px,6vw,52px)/1.05 "Barlow Condensed",sans-serif;text-shadow:0 3px 16px rgba(0,0,0,.45);opacity:0;transition:opacity .25s;white-space:nowrap}
-#toast small{display:block;font-size:.45em;font-weight:600;opacity:.9}
+#alt{font:600 17px/1.2 "Barlow Condensed",sans-serif}
+#toast{position:absolute;left:50%;top:24%;transform:translateX(-50%);text-align:center;font:800 clamp(28px,6vw,52px)/1.05 "Barlow Condensed",sans-serif;text-shadow:0 3px 14px rgba(0,0,0,.45);opacity:0;transition:opacity .25s;white-space:nowrap}
+#toast small{display:block;font-size:.45em;font-weight:600}
 #prompt{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:var(--glass);padding:8px 16px;border-radius:30px;font-weight:600;display:none;white-space:nowrap}
-#prompt b{background:var(--snow);color:var(--ink);border-radius:4px;padding:0 6px;margin-right:6px}
-#keys{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));font-size:13px;text-align:right;opacity:.85;text-shadow:0 1px 6px rgba(0,0,0,.5)}
-#keys b{display:inline-block;min-width:20px;text-align:center;background:rgba(255,255,255,.88);color:var(--ink);border-radius:3px;padding:0 4px;margin-left:3px;font-weight:600}
+#prompt b{background:var(--snow);color:var(--night);border-radius:4px;padding:0 6px;margin-right:8px}
+#notes{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 228px);display:flex;flex-direction:column;gap:6px;align-items:flex-end;width:270px}
+.note{background:var(--snow);color:var(--night);border-left:5px solid var(--red);border-radius:4px;padding:7px 12px;font-size:14px;line-height:1.3;transition:opacity .4s,transform .4s;max-width:100%}
+.note b{display:block;font:700 17px/1.15 "Barlow Condensed",sans-serif}
+.note.out{opacity:0;transform:translateX(20px)}
+#coach{position:absolute;left:50%;bottom:170px;transform:translateX(-50%);background:var(--snow);color:var(--night);border-radius:8px;padding:10px 14px 10px 16px;display:none;align-items:center;gap:14px;pointer-events:auto;width:max-content;max-width:min(560px,calc(100vw - 24px))}
+#coach .ct{font-weight:600;line-height:1.35}
+#coach .cn{font:700 13px "Barlow Condensed",sans-serif;opacity:.6;letter-spacing:.04em}
+#coach button{border:0;background:transparent;color:var(--night);text-decoration:underline;cursor:pointer;font-size:14px;white-space:nowrap;padding:8px 4px}
+#keys{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));font-size:13px;text-align:right;text-shadow:0 1px 6px rgba(0,0,0,.55);line-height:1.7}
+#keys b{display:inline-block;min-width:20px;text-align:center;background:rgba(255,255,255,.9);color:var(--night);border-radius:3px;padding:0 4px;margin-left:3px;font-weight:600;text-shadow:none}
+.nohints #keys{display:none}
 #touch{display:none}
 .coarse #keys{display:none}
 .coarse #touch{display:block}
+.coarse #prompt{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 168px);max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.coarse #prompt b{display:none}
 #stick{position:fixed;left:0;bottom:0;width:55%;height:46%;pointer-events:auto;touch-action:none}
 #stickKnob{position:absolute;width:74px;height:74px;margin:-37px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(255,255,255,.18);display:none}
 #btns{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(2,68px);gap:10px;pointer-events:auto}
-#btns button{width:68px;height:68px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:rgba(11,31,58,.55);color:#fff;font:700 15px "Barlow Condensed",sans-serif;touch-action:none}
+#btns button{width:68px;height:68px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:rgba(11,31,58,.55);font:700 15px "Barlow Condensed",sans-serif;touch-action:none}
 #btns button.on{background:var(--red)}
 #bLift{display:none}
-#menuBtn{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 178px);pointer-events:auto;background:var(--glass);color:#fff;border:0;border-radius:20px;padding:8px 14px;font:700 15px "Barlow Condensed",sans-serif;min-height:40px;cursor:pointer}
-/* menu: the lift-station trail map board */
-#menu{position:fixed;inset:0;background:linear-gradient(180deg,rgba(11,31,58,.92),rgba(11,31,58,.97));display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));overflow:auto}
+/* ---------------- meny ---------------- */
+#menu{position:fixed;inset:0;background:rgba(11,31,58,.95);display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
 #menu.hide{display:none}
-.board{width:min(1180px,100%);display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px;align-items:start;margin:auto}
-@media(max-width:760px){.board{grid-template-columns:minmax(0,1fr);gap:16px}}
-h1{font:800 clamp(52px,9vw,96px)/.9 "Barlow Condensed",sans-serif;margin:0;letter-spacing:-.01em}
-h1 span{color:var(--red)}
-.lede{margin:8px 0 16px;max-width:52ch;opacity:.9}
-#mapWrap{position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:#dfe9f2;box-shadow:0 10px 40px rgba(0,0,0,.4);cursor:crosshair}
-#bigmap{width:100%;height:100%;display:block}
-.mapnote{font-size:13px;opacity:.75;margin-top:8px}
-.runs{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:0;padding:0;list-style:none}
-.runs button{width:100%;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:9px 12px;min-height:48px;cursor:pointer;font:inherit}
-.runs button:hover,.runs button:focus-visible{background:rgba(255,255,255,.16);outline:2px solid #fff;outline-offset:1px}
-.runs i{width:16px;height:16px;border-radius:3px;display:block;border:1.5px solid rgba(255,255,255,.75)}
-.runs .n{font:700 20px/1.1 "Barlow Condensed",sans-serif}
-.runs .m{font-size:13px;opacity:.75;white-space:nowrap;text-align:right}
-h2{font:700 15px/1.2 Barlow,sans-serif;margin:18px 0 8px;opacity:.8}
-.park{width:100%;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:rgba(240,138,28,.16);border:1px solid rgba(240,138,28,.6);color:#fff;border-radius:8px;padding:9px 12px;min-height:48px;cursor:pointer;font:inherit;margin-top:6px}
-.park:hover,.park:focus-visible{background:rgba(240,138,28,.3);outline:2px solid #fff;outline-offset:1px}
-.park i{width:16px;height:16px;border-radius:50%;display:block;background:#f08a1c;border:1.5px solid rgba(255,255,255,.75)}
-.park .n{font:700 20px/1.1 "Barlow Condensed",sans-serif}
-.park .m{font-size:13px;opacity:.8;white-space:nowrap}
-#qual{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:14px;font-size:14px}
-#qual span{opacity:.8;margin-right:4px}
-#qual button{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:20px;padding:6px 14px;min-height:36px;font:600 14px Barlow,sans-serif;cursor:pointer}
-#qual button.on{background:#fff;color:var(--ink);border-color:#fff}
-.ctrl{font-size:14px;opacity:.85;margin:14px 0 0;line-height:1.7}
-.ctrl b{display:inline-block;background:rgba(255,255,255,.9);color:var(--ink);border-radius:3px;padding:0 5px;font-weight:600;font-size:13px}
+.top{display:flex;align-items:center;gap:18px;padding:4px 0 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font:800 44px/.9 "Barlow Condensed",sans-serif;letter-spacing:-.01em}
+.logo em{font-style:normal;color:var(--red)}
+.brand .sub{display:block;font-size:13px;color:var(--mute);margin-top:2px}
+#tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1}
+#tabs button{background:transparent;border:0;border-bottom:3px solid transparent;padding:10px 12px 8px;font:700 18px "Barlow Condensed",sans-serif;letter-spacing:.03em;color:var(--mute);cursor:pointer;white-space:nowrap;min-height:44px;flex:none}
+#tabs button[aria-selected=true]{color:var(--snow);border-bottom-color:var(--red)}
+#tabs button:focus-visible,.btn:focus-visible,.row:focus-visible,.quick button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.btn{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:6px;padding:9px 16px;min-height:42px;font:700 17px "Barlow Condensed",sans-serif;letter-spacing:.03em;cursor:pointer}
+.btn:hover{background:rgba(255,255,255,.16)}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+.btn.primary:hover{background:#c93127}
+.btn.small{min-height:34px;padding:5px 12px;font-size:15px}
+main{flex:1;overflow:hidden;position:relative}
+.panel{position:absolute;inset:14px 0 0;overflow:auto;display:none;scrollbar-width:thin}
+.panel.on{display:block}
+.cols{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:28px;align-items:start;max-width:1240px;margin:0 auto}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr);gap:16px}}
+.wrap{max-width:1240px;margin:0 auto}
+h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:0 0 10px;letter-spacing:.02em}
+h3{margin:18px 0 8px;color:var(--mute);text-transform:uppercase;letter-spacing:.08em;font:600 12px/1.2 Barlow,sans-serif}
+.card{background:var(--night2);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card+.card{margin-top:10px}
+.lede{color:var(--mute);margin:0 0 14px;max-width:62ch}
+.bar{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--snow)}
+.quick{display:grid;gap:8px}
+.quick button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:var(--night2);border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;min-height:56px}
+.quick button:hover{background:var(--night3)}
+.quick .n{font:700 20px/1.1 "Barlow Condensed",sans-serif;display:block}
+.quick .m{font-size:13px;color:var(--mute)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chips button{background:transparent;border:1px solid rgba(255,255,255,.25);border-radius:20px;padding:5px 12px;min-height:36px;font:600 14px Barlow,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.chips button[aria-pressed=true]{background:var(--snow);color:var(--night);border-color:var(--snow)}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;border:1.5px solid rgba(255,255,255,.75);flex:none}
+.chips button[aria-pressed=true] .sw{border-color:rgba(11,31,58,.4)}
+.area{margin-bottom:18px}
+.area h3{display:flex;justify-content:space-between;margin:0 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
+.row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:6px;padding:7px 10px;min-height:48px;cursor:pointer}
+.row:hover{background:rgba(255,255,255,.12)}
+.row .n{font:700 18px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.row .m{font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.row .r{font:600 14px "Barlow Condensed",sans-serif;text-align:right;color:var(--mute);white-space:nowrap}
+.row .r.ok{color:#9fe0a8}
+.row.lift .sw{border-radius:50%;background:transparent;border-color:rgba(255,255,255,.55)}
+.row.lift.closed .n{color:var(--mute)}
+/* karta */
+#mapBox{position:absolute;inset:0;border-radius:8px;overflow:hidden;background:#e9eef3;touch-action:none}
+#map{width:100%;height:100%;display:block;cursor:grab}
+.mapctl{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px}
+.mapctl button{width:42px;height:42px;border-radius:6px;border:0;background:var(--night);color:#fff;font:700 22px/1 Barlow,sans-serif;cursor:pointer}
+.legend{position:absolute;left:12px;bottom:12px;background:rgba(255,255,255,.93);color:var(--night);border-radius:6px;padding:7px 10px;font-size:12.5px;display:flex;gap:10px;flex-wrap:wrap;max-width:calc(100% - 24px)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{display:inline-block;width:16px;height:4px;border-radius:2px}
+#card{position:absolute;z-index:2;left:12px;top:12px;width:min(350px,calc(100% - 80px));background:var(--snow);color:var(--night);border-radius:8px;padding:14px 16px;display:none;max-height:calc(100% - 70px);overflow:auto}
+#card h2{margin:0 0 2px;font-size:26px;padding-right:28px}
+#card .k{font-size:13px;opacity:.7;margin-bottom:6px}
+#card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:8px 0 12px;font-size:14px}
+#card dt{opacity:.65}
+#card dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#card .x{position:absolute;right:6px;top:6px;width:38px;height:38px;border:0;background:transparent;color:var(--night);font-size:24px;cursor:pointer}
+#card .acts{display:flex;gap:8px;flex-wrap:wrap}
+#card .btn{border-color:rgba(11,31,58,.25);background:rgba(11,31,58,.06);color:var(--night)}
+#card .btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+#card ol{margin:8px 0 12px;padding-left:22px;font-size:14px}
+#card ol li{margin:3px 0}
+#card .note2{font-size:12px;opacity:.65;margin:8px 0 0}
+/* utmaningar & statistik */
+.ach{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.ach .card{margin:0;padding:12px 14px}
+.ach .card.done{border-color:rgba(159,224,168,.6)}
+.ach b{font:700 19px/1.1 "Barlow Condensed",sans-serif;display:flex;justify-content:space-between;gap:8px}
+.ach .card.done b::after{content:"Klar";font:600 13px Barlow,sans-serif;color:#9fe0a8}
+.ach p{margin:4px 0 0;font-size:13.5px;color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.stats .card{margin:0}
+.stats .v{font:800 32px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.stats .l{font-size:13px;color:var(--mute);margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
+th{color:var(--mute);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+td.num,th.num{text-align:right}
+/* inställningar */
+.set{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:12px 20px;align-items:center;max-width:780px}
+@media(max-width:600px){.set{grid-template-columns:minmax(0,1fr);gap:6px}}
+.set .lab{font-weight:600}
+.set .help{grid-column:1/-1;font-size:13px;color:var(--mute);margin:-6px 0 6px}
+input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{background:transparent;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:6px 12px;min-height:38px;font:600 14px Barlow,sans-serif;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--snow);color:var(--night);border-color:var(--snow)}
+.about{max-width:880px}
+.about p,.about li{color:rgba(244,248,252,.86)}
+.about li{margin:4px 0}
+.about a{color:#9cc8ff}
+/* dagens slut */
+#dlg{position:fixed;inset:0;background:rgba(11,31,58,.7);display:none;align-items:center;justify-content:center;padding:16px;z-index:4}
+#dlg .card{width:min(460px,100%);padding:20px 22px}
+#dlg .stats{margin:12px 0 16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#dlg .acts{display:flex;gap:8px;flex-wrap:wrap}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--night);font:700 22px "Barlow Condensed",sans-serif;letter-spacing:.04em;z-index:5}
-@media(max-width:600px){#chip{max-width:calc(100% - 150px)}#runSub{font-size:12px}#mini{width:116px;height:116px}#menuBtn{top:calc(max(12px,env(safe-area-inset-top)) + 124px)}#toast{top:30%}#spd{font-size:52px}}
 #err{position:fixed;left:12px;bottom:12px;right:12px;color:#fff;background:#a01;padding:10px;border-radius:6px;display:none;z-index:9}
+@media(max-width:700px){
+  #chip{max-width:calc(100% - 150px)}#runSub{font-size:12px}#mini{width:116px;height:116px}#menuBtn{top:calc(max(12px,env(safe-area-inset-top)) + 124px)}
+  #notes{top:calc(max(12px,env(safe-area-inset-top)) + 170px);width:210px}
+  #wx{top:auto;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 92px);left:max(12px,env(safe-area-inset-left));transform:none;font-size:13px}
+  .coarse #wx{bottom:auto;top:calc(max(12px,env(safe-area-inset-top)) + 62px)}
+  #route{top:calc(max(12px,env(safe-area-inset-top)) + 92px);left:max(12px,env(safe-area-inset-left));transform:none;max-width:calc(100% - 150px)}
+  #toast{top:32%}#spd{font-size:52px}.logo{font-size:36px}.brand .sub{display:none}
+  #coach{bottom:auto;top:26%;flex-direction:column;align-items:flex-start;gap:2px}#coach button{padding:6px 0}
+  .legend{bottom:auto;top:12px;max-width:calc(100% - 80px);font-size:12px;gap:4px 10px}
+  .top{gap:8px}#resume{order:2}#tabs{order:3;flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<div id="load">Laddar Åreskutan …</div>
+<div id="load">Laddar Åre …</div>
 <canvas id="gl"></canvas>
 <div id="hud">
-  <div id="chip"><div class="dot" id="chipDot" style="background:#888"></div><div class="txt"><div id="runName">Åreskutan</div><div id="runSub">Fri åkning</div></div><div id="timer">0:00.0</div></div>
+  <div id="chip"><div class="dot" id="chipDot" style="background:#888"></div><div class="txt"><div id="runName">Åre</div><div id="runSub">Fri åkning</div></div><div id="timer">0:00.0</div><div id="split"></div></div>
   <div id="score"></div>
+  <div id="wx"></div>
+  <div id="route"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2 L18 18 L11 14 L4 18 Z" fill="#0b1f3a"/></svg><span class="rt"></span></div>
   <canvas id="mini" width="336" height="336" title="Öppna kartan"></canvas>
-  <button id="menuBtn">Karta &amp; backar</button>
+  <button id="menuBtn">MENY</button>
+  <div id="notes" aria-live="polite"></div>
   <div id="speed"><div id="spd">0<small>km/h</small></div><div id="alt">— m ö.h.</div></div>
-  <div id="toast"></div>
+  <div id="toast" aria-live="polite"></div>
   <div id="prompt"></div>
-  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>I luften: volt <b>↑</b><b>↓</b> &nbsp; spin <b>←</b><b>→</b> &nbsp; grab <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b></div>
+  <div id="coach" role="status"><div><div class="cn"></div><div class="ct"></div></div><button id="coachSkip">Hoppa över guiden</button></div>
+  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>I luften: volt <b>↑</b><b>↓</b> &nbsp; spin <b>←</b><b>→</b> &nbsp; grab <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b> &nbsp; Meny <b>Esc</b></div>
   <div id="touch"><div id="stick"><div id="stickKnob"></div></div>
     <div id="btns"><button id="bLift">LIFT</button><button id="bJump">HOPP</button><button id="bTuck">HUKA</button><button id="bBrake">BROMS</button></div></div>
 </div>
-<div id="menu">
-  <div class="board">
-    <div>
-      <div id="mapWrap"><canvas id="bigmap" width="1024" height="1024"></canvas></div>
-      <p class="mapnote">Terrängen är riktig höjddata över Åreskutan och Åresjön, och skog, sjöar och hus kommer från satellitkartan ESA WorldCover. Backarnas och liftarnas lägen är ungefärliga och snowparken är påhittad. Klicka var som helst på kartan för att börja åka där.</p>
-    </div>
-    <div>
-      <h1>Å<span>re</span></h1>
-      <p class="lede">Välj en nedfart. Du startar på toppen av backen och klockan går tills du passerar målet. Ta liftarna tillbaka upp och slå ditt eget rekord.</p>
-      <button class="park" style="margin:0 0 10px" id="parkBtn"><i></i><span class="n">Snowpark</span><span class="m">3 hopp · box &amp; rails · halfpipe</span></button>
-      <ul class="runs" id="runList"></ul>
-      <div id="qual"><span>Grafik</span><button data-q="high">Hög</button><button data-q="medium">Mellan</button><button data-q="low">Låg</button></div>
-      <p class="ctrl">Dator: <b>←</b> <b>→</b> svänga, <b>↑</b> hukning, <b>↓</b> broms, <b>Space</b> hopp, <b>E</b> lift, <b>R</b> tillbaka, <b>C</b> kamera, <b>M</b> karta.<br>I luften: <b>↑</b> framåtvolt, <b>↓</b> bakåtvolt, <b>←</b> <b>→</b> spin, håll <b>Space</b> för grab. Landa med skidorna nedåt.<br>Mobil: dra med vänster tumme för att svänga, knappar till höger. I luften gör HUKA och BROMS volter.</p>
-    </div>
+<div id="menu" class="hide">
+  <div class="top">
+    <div class="brand"><span class="logo">Å<em>re</em></span><span class="sub">Riktig terräng, riktiga liftar och backar</span></div>
+    <nav id="tabs" role="tablist">
+      <button role="tab" data-tab="play">Åk</button>
+      <button role="tab" data-tab="map">Pistkarta</button>
+      <button role="tab" data-tab="chal">Utmaningar</button>
+      <button role="tab" data-tab="stats">Statistik</button>
+      <button role="tab" data-tab="set">Inställningar</button>
+      <button role="tab" data-tab="about">Om datan</button>
+    </nav>
+    <button class="btn primary" id="resume">Börja åka</button>
   </div>
+  <main>
+    <section class="panel" data-panel="play"></section>
+    <section class="panel" data-panel="map"><div id="mapBox"><canvas id="map"></canvas>
+      <div class="mapctl"><button id="zin" aria-label="Zooma in">+</button><button id="zout" aria-label="Zooma ut">−</button><button id="zme" aria-label="Visa min position" style="font-size:17px">◎</button></div>
+      <div class="legend"><span><i style="background:#2a9d48"></i>Grön</span><span><i style="background:#1f6fd1"></i>Blå</span><span><i style="background:#d9302c"></i>Röd</span><span><i style="background:#141414"></i>Svart</span><span><i style="background:#d99a00"></i>Offpistled</span><span><i style="background:#0b1f3a;height:2px"></i>Lift</span><span><i style="background:#c0392b;height:2px"></i>Lift stängd</span></div>
+      <aside id="card"></aside></div></section>
+    <section class="panel" data-panel="chal"></section>
+    <section class="panel" data-panel="stats"></section>
+    <section class="panel" data-panel="set"></section>
+    <section class="panel" data-panel="about"></section>
+  </main>
 </div>
+<div id="dlg"><div class="card"></div></div>
 <div id="err"></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module" src="game.js"></script>

@@ -14,7 +14,6 @@ export function createUI(W) {
   const kab = lifts.find(l => l.type === 'cable_car');
   const firstRun = RUNS.find(r => r.name === 'Åreleden Högzon') || RUNS.find(r => r.color === 'blue') || RUNS[0];
   const peak = data.pois.find(p => p.k === 'peak' && p.n === 'Åreskutan');
-  document.documentElement.classList.toggle('nohints', !SET.hints);
 
   // ================= flikar =================
   tabsEl.addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) { audio.fx.click(); setTab(b.dataset.tab); } });
@@ -134,6 +133,8 @@ export function createUI(W) {
   // ================= Inställningar =================
   const TIMES = [['auto', 'Dagen går'], ['morgon', 'Morgon'], ['formiddag', 'Förmiddag'], ['middag', 'Mitt på dagen'], ['eftermiddag', 'Eftermiddag'], ['kvall', 'Kväll']];
   const WXOPT = [['auto', 'Växlar'], ['klart', 'Klart'], ['moln', 'Växlande moln'], ['mulet', 'Mulet'], ['toppmoln', 'Moln på toppen'], ['snofall', 'Snöfall'], ['blast', 'Hård vind']];
+  const KEYS = [['← →', 'Svänga (även A och D)'], ['↑', 'Huka och staka'], ['↓', 'Bromsa'], ['Space', 'Hoppa'], ['↑ ↓ i luften', 'Volt framåt och bakåt'], ['← → i luften', 'Spin'], ['håll Space i luften', 'Grab'], ['E', 'Åk liften'], ['R', 'Tillbaka en bit'], ['C', 'Byt kamera'], ['M', 'Pistkarta'], ['Esc', 'Meny']];
+  const KEYS_TOUCH = [['dra vänster tumme', 'Svänga'], ['HUKA', 'Huka och staka'], ['BROMS', 'Bromsa'], ['HOPP', 'Hoppa'], ['HUKA / BROMS i luften', 'Volt framåt och bakåt'], ['dra i luften', 'Spin'], ['LIFT', 'Åk liften'], ['minikartan', 'Pistkarta']];
   function renderSet() {
     const seg = (id, opts, cur) => `<div class="seg" data-seg="${id}">${opts.map(([k, t]) => `<button data-k="${k}" aria-pressed="${cur === k}">${t}</button>`).join('')}</div>`;
     const sl = (k, t) => `<label class="lab" for="v_${k}">${t}</label><input type="range" id="v_${k}" data-vol="${k}" min="0" max="1" step="0.05" value="${audio.vol[k]}">`;
@@ -147,20 +148,22 @@ export function createUI(W) {
       <p class="help">Vädret är spelets simulering, inte en prognos. Vid hård vind stängs de högsta liftarna.</p>
       <span class="lab">Kamerarörelse</span>${seg('motion', [['1', 'Full'], ['0', 'Lugn']], SET.motion ? '1' : '0')}
       <p class="help">Lugn tar bort fartzoomen och gör kameran mjukare.</p>
-      <span class="lab">Tips och guide</span>${seg('hints', [['1', 'Visa'], ['0', 'Dölj']], SET.hints ? '1' : '0')}
-      <span class="lab">Guiden</span><div><button class="btn small" id="tutAgain">Visa guiden från början</button></div>
+      <span class="lab">Guide för nya åkare</span>${seg('guide', [['1', 'Visa'], ['0', 'Dölj']], SET.guide ? '1' : '0')}
+      <span class="lab"></span><div><button class="btn small" id="tutAgain">Visa guiden från början</button></div>
+      <span class="lab">Styrning</span><div class="keys">${(W.coarse ? KEYS_TOUCH : KEYS).map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div>
+      <p class="help">Under åket visas inga kontroller. Vid en lift står det vad du ska trycka.</p>
     </div></div>`;
   }
   const setPanel = document.querySelector('[data-panel=set]');
   setPanel.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; audio.init(); audio.fx.click();
-    if (b.id === 'tutAgain') { tut.i = 0; W.store.set('are3-tut', 0); SET.hints = true; W.saveSet(); document.documentElement.classList.remove('nohints'); notify('Guiden visas när du åker'); renderSet(); return; }
+    if (b.id === 'tutAgain') { tut.i = 0; W.store.set('are3-tut', 0); SET.guide = true; W.saveSet(); notify('Guiden visas när du åker'); renderSet(); return; }
     const sg = b.parentElement.dataset.seg, k = b.dataset.k; if (!sg) return;
     if (sg === 'q') { if (k !== W.qKey) actions.setQuality(k); return; }
     if (sg === 'time') { SET.time = k; actions.applyTimeSetting(); }
     if (sg === 'wx') { SET.weather = k; actions.applyWeatherSetting(); }
     if (sg === 'motion') SET.motion = k === '1';
-    if (sg === 'hints') { SET.hints = k === '1'; document.documentElement.classList.toggle('nohints', !SET.hints); }
+    if (sg === 'guide') SET.guide = k === '1';
     W.saveSet(); renderSet();
   });
   setPanel.addEventListener('input', e => { const k = e.target.dataset.vol; if (k) audio.setVol(k, +e.target.value); });
@@ -533,7 +536,7 @@ export function createUI(W) {
     const steerOn = Math.abs(input.l - input.r + input.stick) > 0.3;
     if (tut.i === 0 && steerOn) { tut.steer += dt; if (tut.steer > 0.7) tutorial('steer'); }
     if (tut.i === 1 && (input.fwd || input.back)) { tut.tuck += dt; if (tut.tuck > 0.7) tutorial('tuck'); }
-    const showCoach = SET.hints && tut.i < TUT.length && !open;
+    const showCoach = SET.guide && tut.i < TUT.length && !open;
     coachEl.style.display = showCoach ? 'flex' : 'none';
     if (showCoach) { coachEl.querySelector('.cn').textContent = 'GUIDE ' + (tut.i + 1) + '/' + TUT.length; coachEl.querySelector('.ct').textContent = TUT[tut.i]; }
     tickRoute(dt);

@@ -39,6 +39,8 @@ Spelet hämtar bara sina egna filer: three.js från jsDelivr och typsnitt från 
 
 På mobil och surfplatta drar man med vänster tumme för att svänga. Knapparna till höger är HOPP, HUKA, BROMS och LIFT; i luften gör HUKA och BROMS volter.
 
+Under åket visas inga kontroller. Vid en lift står det "Tryck E för att åka …" (på mobil: LIFT). Hela listan finns i menyn under Inställningar, och där går en kort guide att slå på.
+
 ## Vad är verkligt och vad är uppskattat
 
 Spelvärlden är 14,6 × 9,6 km och går från Duved i väster till Björnen och Copperhill i öster. Därutanför syns de omgivande fjällen ut till 26 km. All data lästes in när spelet byggdes; spelet hämtar ingenting i realtid.
@@ -83,7 +85,12 @@ Spelvärlden är 14,6 × 9,6 km och går från Duved i väster till Björnen och
 
 - **Terrängen** delas i rutor om 64 × 64 punkter med fyra detaljnivåer. Den finaste nivån (7,5 m) byggs bara närmast åkaren.
 - **Långt bort** används ett grövre yttre rutnät med 163 m upplösning.
-- **Träd** är instansierade och läggs ut per ruta runt åkaren. **Hus, liftstolpar och liftvagnar** ritas också instansierat.
+- **Träd** är instansierade och läggs ut per ruta runt åkaren, i tre nivåer:
+  - Närmast kameran (65–140 m beroende på grafiknivå) är granarna byggda av barrkvistar med hängande grenar. Snön på grenarna ökar med höjden mot trädgränsen. Bara dessa granar och björkarna närmast kastar skuggor.
+  - Längre bort används enklare granar i våningar.
+  - Längst bort används enkla koner.
+- **Hus, liftstolpar och liftvagnar** ritas också instansierat.
+- **Texturer** (barr, kvistar, skyltar) ritas i koden när spelet startar. Inga bildfiler från tredje part används.
 - **Grafiknivåerna Hög, Mellan och Låg** ändrar:
   - siktavstånd
   - upplösningen på bergsskuggorna

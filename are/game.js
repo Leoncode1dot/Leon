@@ -36,13 +36,13 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 const QUAL = {
-  high: { dpr: 2, msaa: 4, post: true, shadow: 4096, shadowR: 70, nearR: 560, farR: 2600, maxNear: 16000, maxFar: 70000, flakes: 1600, treeShadow: true, sunRes: [974, 640], lod: [1500, 4200], crowd: 110 },
-  medium: { dpr: 1.5, msaa: 2, post: true, shadow: 2048, shadowR: 55, nearR: 400, farR: 1700, maxNear: 9000, maxFar: 32000, flakes: 900, treeShadow: true, sunRes: [730, 480], lod: [1000, 3000], crowd: 70 },
-  low: { dpr: 1, msaa: 0, post: false, shadow: 1024, shadowR: 40, nearR: 260, farR: 1000, maxNear: 4000, maxFar: 12000, flakes: 400, treeShadow: false, sunRes: [487, 320], lod: [650, 1900], crowd: 35 }
+  high: { dpr: 2, msaa: 4, post: true, shadow: 4096, shadowR: 70, nearR: 560, farR: 2600, maxNear: 16000, maxFar: 70000, detR: 140, maxDet: 5200, flakes: 1600, treeShadow: true, sunRes: [974, 640], lod: [1500, 4200], crowd: 110 },
+  medium: { dpr: 1.5, msaa: 2, post: true, shadow: 2048, shadowR: 55, nearR: 400, farR: 1700, maxNear: 9000, maxFar: 32000, detR: 105, maxDet: 3600, flakes: 900, treeShadow: true, sunRes: [730, 480], lod: [1000, 3000], crowd: 70 },
+  low: { dpr: 1, msaa: 0, post: false, shadow: 1024, shadowR: 40, nearR: 260, farR: 1000, maxNear: 4000, maxFar: 12000, detR: 65, maxDet: 2400, flakes: 400, treeShadow: false, sunRes: [487, 320], lod: [650, 1900], crowd: 35 }
 };
 let qKey = store.get('are-q', coarse ? 'medium' : 'high'); if (!QUAL[qKey]) qKey = 'medium';
 const Q = QUAL[qKey];
-const SET = Object.assign({ motion: true, time: 'auto', weather: 'auto', hints: true }, store.get('are3-set', {}) || {});
+const SET = Object.assign({ motion: true, time: 'auto', weather: 'auto', guide: false }, store.get('are3-set', {}) || {}); delete SET.hints;
 const saveSet = () => store.set('are3-set', SET);
 
 const loadEl = $('#load');
@@ -249,7 +249,7 @@ async function main() {
 
   // ---------- terrängmaterial ----------
   function terrainMat(o) {
-    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0, envMapIntensity: 1.0 });
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0, envMapIntensity: 1.0 });
     const defs = (o.outer ? '#define OUTER\n' : '') + (o.hole ? '#define HOLE\n' : '') + (o.parkHole ? '#define PARKHOLE\n' : '') + (o.patch ? '#define PATCH\n' : '');
     if (o.patch) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -4; }
     m.onBeforeCompile = sh => {
@@ -319,7 +319,7 @@ async function main() {
           col = mix(col, vec3(0.02,0.4,0.18), smoothstep(0.25, 0.6, vPaint.y) * 0.85);
         #endif
         diffuseColor.rgb = col;`)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(roughnessFactor, 0.55, pis*0.7), 0.9, road), 0.22, water);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(roughnessFactor, 0.7, pis*0.7), 0.9, road), 0.22, water);')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec2 q = vWb.xz*0.07; float a = vn(q), bx = vn(q+vec2(0.04,0.)), bz = vn(q+vec2(0.,0.04));
           vec2 q2 = vWb.xz*0.6; float c = vn(q2), cx2 = vn(q2+vec2(0.05,0.)), cz2 = vn(q2+vec2(0.,0.05));
@@ -332,6 +332,8 @@ async function main() {
           float dotm = 1.0 - smoothstep(0.08, 0.16, length(fract(vWb.xz*5.0) - 0.5));
           float svs = texture2D(sunVis, (vWb.xz - tb.xy)/tb.zw).r * (1.0 - nightF);
           totalEmissiveRadiance += vec3(1.0,0.95,0.85) * tw * dotm * step(0.86, hh) * (1.0 - rockA) * (1.0 - road) * (1.0 - smoothstep(8.,35.,dist)) * 1.6 * svs; }`);
+      // snö sprider ljuset brett: dämpad direkt spegling så att snön mot solen inte blir en vit yta utan struktur
+      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular *= mix(0.38, 1.0, water);');
       bakedLight(sh, !!o.outer, 0.85);
     };
     m.customProgramCacheKey = () => 'terrain' + defs;
@@ -429,7 +431,7 @@ async function main() {
       const t = detail ? i / (tiers - 1) : 0, y0 = detail ? 0.1 + t * 0.74 : 0.08, rad = detail ? 0.25 * (1 - t * 0.8) + 0.03 : 0.26, h = detail ? 0.24 - t * 0.07 : 0.92;
       const cg = new THREE.ConeGeometry(rad, h, detail ? 9 : 6, 1, true); cg.translate(0, y0 + h / 2, 0);
       if (detail) { const p = cg.attributes.position; for (let k = 0; k < p.count; k++) if (p.getY(k) < y0 + 0.01) { const a = Math.round(Math.atan2(p.getZ(k), p.getX(k)) * 100), s = 0.78 + hash2(a, i) * 0.42; p.setX(k, p.getX(k) * s); p.setZ(k, p.getZ(k) * s); p.setY(k, p.getY(k) - hash2(a, i + 50) * 0.03); } cg.computeVertexNormals(); }
-      parts.push(paintGeo(cg, (x, y, z) => { const a = (y - y0) / h, sn = smooth(0.3, 0.8, a + (hash2(x * 900, z * 900 + i) - 0.5) * 0.4) * (detail ? 0.9 : 0.6);
+      parts.push(paintGeo(cg, (x, y, z) => { const a = (y - y0) / h, sn = smooth(0.35, 0.85, a + (hash2(x * 900, z * 900 + i) - 0.5) * 0.4) * (detail ? 0.62 : 0.5);
         return [lerp(0.016, 0.8, sn), lerp(0.042, 0.83, sn), lerp(0.026, 0.88, sn)]; }));
     }
     return mergeGeos(parts);
@@ -459,10 +461,102 @@ async function main() {
     for (let i = 0; i < 5; i++) br(128 + (r() - 0.5) * 30, 250, (r() - 0.5) * 0.7, 60 + r() * 20, 4, 0);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
+  // ---------- detaljgranar närmast kameran: barrkvistar med alfa, hängande grenar och snö på grenarna ----------
+  const branchTex = (() => {
+    const W = 512, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), r = rng(11);
+    g.lineCap = 'round';
+    g.fillStyle = '#132219'; g.fillRect(0, 0, 14, 14);          // hörn: tät barrmassa (kärnan)
+    g.fillStyle = '#3b2a1f'; g.fillRect(0, H - 14, 14, 14);     // hörn: stam
+    const NC = ['#13231a', '#182b1f', '#1e3424', '#263f2b', '#162a1d', '#2d4731'];
+    const yAt = x => H / 2 + (x / W) ** 2 * 14;
+    const halfW = x => { const t = x / W; return H * 0.5 * Math.sin(Math.PI * Math.min(1, 0.08 + t * 1.0)) * (1 - t * 0.25); };
+    const needles = (x0, y0, x1, y1, nl0) => { const n = Math.max(3, Math.hypot(x1 - x0, y1 - y0) / 2.1 | 0), base = Math.atan2(y1 - y0, x1 - x0);
+      for (let k = 0; k < n; k++) { const t = k / n, px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t;
+        for (const q of [-1, 1]) { const na = base + q * (0.75 + r() * 0.5), nl = nl0 * (0.7 + r() * 0.6) * (1 - t * 0.35);
+          g.strokeStyle = NC[(r() * NC.length) | 0]; g.lineWidth = 1.6 + r() * 1.2; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(na) * nl, py + Math.sin(na) * nl); g.stroke(); } } };
+    for (let x = 16; x < W - 8; x += 6 + r() * 4) for (const sgn of [-1, 1]) {
+      const len = halfW(x) * (0.7 + r() * 0.35), ang = 0.5 + r() * 0.4, x0 = x, y0 = yAt(x), x1 = x0 + Math.cos(ang) * len, y1 = y0 + sgn * Math.sin(ang) * len;
+      g.strokeStyle = '#2f2219'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      needles(x0, y0, x1, y1, 10);
+    }
+    g.strokeStyle = '#2b1f16'; g.lineWidth = 5; g.beginPath(); for (let x = 14; x <= W - 6; x += 8) x > 14 ? g.lineTo(x, yAt(x)) : g.moveTo(x, yAt(x)); g.stroke();
+    needles(14, yAt(14), W - 6, yAt(W - 6), 9);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  })();
+  function spruceDetailGeo() {
+    const P = [], NR = [], UV = [], SN = [], IX = [], r = rng(77);
+    const vtx = (p, n, uv, sn) => { P.push(p[0], p[1], p[2]); NR.push(n[0], n[1], n[2]); UV.push(uv[0], uv[1]); SN.push(sn[0], sn[1]); return P.length / 3 - 1; };
+    const WH = 10;
+    for (let k = 0; k < WH; k++) {
+      const t = k / (WH - 1), y = 0.07 + 0.8 * Math.pow(t, 0.95), R = (0.23 * Math.pow(1 - t, 0.85) + 0.035) * (0.9 + 0.2 * r()), nB = Math.round(lerp(6, 4, t)), ph = k * 2.39996;
+      for (let b = 0; b < nB; b++) {
+        const a = ph + b * TAU / nB + (r() - 0.5) * 0.45, dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
+        const L = R * (0.85 + 0.3 * r()), Wd = Math.max(0.05, L * 0.8), droop = L * (0.58 - 0.28 * t), nrm = [dx * 0.62, 0.78, dz * 0.62];
+        const cAt = sv => [dx * L * sv, y + L * 0.14 * sv - droop * sv * sv, dz * L * sv];
+        const rows = [0, 0.5, 1].map(sv => { const c = cAt(sv); return [vtx([c[0] - px * Wd / 2, c[1], c[2] - pz * Wd / 2], nrm, [sv, 0], [1, 0]), vtx([c[0] + px * Wd / 2, c[1], c[2] + pz * Wd / 2], nrm, [sv, 1], [1, 0])]; });
+        for (let q = 0; q < 2; q++) { const [A, B] = rows[q], [C, D] = rows[q + 1]; IX.push(A, B, C, B, D, C); }
+        if (t < 0.86) {   // hängande kvistar under grenen syns från sidan
+          const hc = Wd * 0.6, top = [0.2, 1].map(sv => cAt(sv));
+          const i0 = vtx(top[0], nrm, [0.2, 0.5], [1, 1]), i1 = vtx(top[1], nrm, [1, 0.5], [1, 1]);
+          const i2 = vtx([top[0][0], top[0][1] - hc * 0.7, top[0][2]], nrm, [0.2, 1], [0, 1]), i3 = vtx([top[1][0], top[1][1] - hc, top[1][2]], nrm, [1, 1], [0, 1]);
+          IX.push(i0, i2, i1, i1, i2, i3);
+        }
+      }
+    }
+    for (const a of [0, Math.PI / 2]) {   // toppskott
+      const dx = Math.cos(a) * 0.035, dz = Math.sin(a) * 0.035, n = [0, 1, 0];
+      const i0 = vtx([-dx, 0.84, -dz], n, [0, 0.15], [0.6, 1]), i1 = vtx([dx, 0.84, dz], n, [0, 0.85], [0.6, 1]), i2 = vtx([-dx * 0.2, 1.0, -dz * 0.2], n, [1, 0.4], [0.6, 1]), i3 = vtx([dx * 0.2, 1.0, dz * 0.2], n, [1, 0.6], [0.6, 1]);
+      IX.push(i0, i1, i2, i1, i3, i2);
+    }
+    { // tät kärna och stam
+      const seg = 8, base = P.length / 3, rc = 0.12, apex = vtx([0, 0.9, 0], [0, 1, 0], [0.012, 0.985], [0, 0]);
+      for (let k = 0; k <= seg; k++) { const a = k / seg * TAU; vtx([Math.cos(a) * rc, 0.08, Math.sin(a) * rc], [Math.cos(a), 0.35, Math.sin(a)], [0.012, 0.985], [0, 0]); }
+      for (let k = 0; k < seg; k++) IX.push(apex, base + 2 + k, base + 1 + k);
+      const tb = P.length / 3;
+      for (let k = 0; k <= 5; k++) { const a = k / 5 * TAU; vtx([Math.cos(a) * 0.028, -0.02, Math.sin(a) * 0.028], [Math.cos(a), 0, Math.sin(a)], [0.012, 0.012], [0, 0]); vtx([Math.cos(a) * 0.018, 0.3, Math.sin(a) * 0.018], [Math.cos(a), 0, Math.sin(a)], [0.012, 0.012], [0, 0]); }
+      for (let k = 0; k < 5; k++) { const a = tb + k * 2; IX.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(NR, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); geo.setAttribute('aSnow', new THREE.Float32BufferAttribute(SN, 2)); geo.setIndex(IX);
+    return geo;
+  }
+  // gemensam gräns: detaljgranar innanför uDet.y meter från kameran, enklare granar utanför (avgörs per träd i shadern, även för skuggor)
+  const uDet = { value: new THREE.Vector3(0, Q.detR, 0) }, uFresh = { value: 0 };
+  const lodCut = inside => `#ifdef USE_INSTANCING
+    { vec3 tp0 = (instanceMatrix*vec4(0.,0.,0.,1.)).xyz; if (distance(tp0.xz, uDet.xz) ${inside ? '>' : '<'} uDet.y) transformed *= 0.0; }
+    #endif`;
+  const depthMat = (inside, opt) => { const m = new THREE.MeshDepthMaterial(Object.assign({ depthPacking: THREE.RGBADepthPacking }, opt));
+    m.onBeforeCompile = sh => { sh.uniforms.uDet = uDet; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uDet;').replace('#include <begin_vertex>', '#include <begin_vertex>\n' + lodCut(inside));
+      if (opt && opt.map) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', '{ vec2 tq = vMapUv*vec2(512.0, 256.0); vec2 ddx = dFdx(tq), ddy = dFdy(tq); diffuseColor.a *= 1.0 + max(0.0, 0.5*log2(max(dot(ddx,ddx), dot(ddy,ddy))))*0.3; }\n#include <alphatest_fragment>'); };
+    m.customProgramCacheKey = () => 'lodDepth' + inside + (opt && opt.map ? 'm' : ''); return m; };
+  const detMat = lit(new THREE.MeshStandardMaterial({ map: branchTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92, metalness: 0 }), 'spruceD', 0.55, sh => {
+    sh.uniforms.uDet = uDet; sh.uniforms.uFresh = uFresh;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aSnow; varying vec2 vSnow; varying vec3 vTree; uniform vec3 uDet;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSnow = aSnow;\n#ifdef USE_INSTANCING\nvTree = (instanceMatrix*vec4(0.,0.,0.,1.)).xyz;\n#endif\n' + lodCut(true));
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vSnow; varying vec3 vTree; uniform float uFresh;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        { vec2 tq = vMapUv*vec2(512.0, 256.0); vec2 ddx = dFdx(tq), ddy = dFdy(tq); diffuseColor.a *= 1.0 + max(0.0, 0.5*log2(max(dot(ddx,ddx), dot(ddy,ddy))))*0.3; }
+        { float cov = texture2D(map, vMapUv, 2.5).a;
+          float hs = h21(floor(vTree.xz*0.53));
+          float amt = clamp(0.22 + 0.6*smoothstep(470., 840., vTree.y) + 0.3*(hs - 0.5) + uFresh, 0.0, 0.94) * vSnow.x;
+          float up = max(gl_FrontFacing ? 1.0 : 0.12, vSnow.y);
+          float nz = vn(vMapUv*vec2(9.0,5.0) + hs*41.0)*0.62 + vn(vMapUv*vec2(26.0,14.0) + hs*17.0)*0.38;
+          float sn = up * smoothstep(1.0 - amt, 1.08 - amt, nz) * step(0.06, cov);
+          diffuseColor.rgb = mix(diffuseColor.rgb * (0.85 + 0.3*hs), vec3(0.86, 0.9, 0.96), sn);
+          diffuseColor.a = max(diffuseColor.a, sn); }`)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+  });
   const treeMat = lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), 'tree', 0.5);
+  const spruceNMat = lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), 'treeN', 0.5, sh => {
+    sh.uniforms.uDet = uDet; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uDet;').replace('#include <begin_vertex>', '#include <begin_vertex>\n' + lodCut(false)); });
   const crownMat = lit(new THREE.MeshStandardMaterial({ map: twigTex, alphaTest: 0.35, side: THREE.DoubleSide, vertexColors: true, roughness: 0.95, metalness: 0 }), 'crown', 0.5);
   const mkInst = (g, m, n, shadow) => { const im = new THREE.InstancedMesh(g, m, n); im.count = 0; im.frustumCulled = false; im.castShadow = shadow; scene.add(im); return im; };
-  const spruceN = mkInst(spruceGeo(true), treeMat, Q.maxNear, Q.treeShadow), birchN = mkInst(birchGeo(), treeMat, Math.ceil(Q.maxNear / 2), Q.treeShadow), crownN = mkInst(crownGeo(), crownMat, Math.ceil(Q.maxNear / 2), Q.treeShadow);
+  const spruceD = mkInst(spruceDetailGeo(), detMat, Q.maxDet, Q.treeShadow); spruceD.customDepthMaterial = depthMat(true, { map: branchTex, alphaTest: 0.42, side: THREE.DoubleSide });
+  // skuggorna ritas bara närmast åkaren (inom detaljradien), där detaljgranarna står; mellannivåns granar behöver inga
+  const spruceN = mkInst(spruceGeo(true), spruceNMat, Q.maxNear, false);
+  const birchN = mkInst(birchGeo(), treeMat, Math.ceil(Q.maxNear / 2), Q.treeShadow), crownN = mkInst(crownGeo(), crownMat, Math.ceil(Q.maxNear / 2), Q.treeShadow);
+  birchN.customDepthMaterial = depthMat(true); crownN.customDepthMaterial = depthMat(true, { map: twigTex, alphaTest: 0.35, side: THREE.DoubleSide });
   const spruceF = mkInst(spruceGeo(false), treeMat, Q.maxFar, false);
   const birchFarGeo = new THREE.IcosahedronGeometry(0.27, 0); birchFarGeo.scale(1, 1.15, 1); birchFarGeo.translate(0, 0.55, 0);
   const birchF = mkInst(paintGeo(birchFarGeo, () => [0.4, 0.37, 0.37]), treeMat, Math.ceil(Q.maxFar / 2), false);
@@ -483,11 +577,11 @@ async function main() {
     const arr = new Float32Array(out); chunkCache.set(key, arr); return arr;
   }
   const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
-  const treeAt = new THREE.Vector2(1e9, 1e9);
+  const treeAt = new THREE.Vector2(1e9, 1e9), detCand = [], DET_MARGIN = 115; let detLimit = Q.detR;
   function updateTrees(x, z, force) {
-    if (!force && Math.hypot(x - treeAt.x, z - treeAt.y) < 90) return; treeAt.set(x, z);
+    if (!force && Math.hypot(x - treeAt.x, z - treeAt.y) < 80) return; treeAt.set(x, z);
     const R = Q.farR, ci0 = Math.floor((x - R) / CH), ci1 = Math.floor((x + R) / CH), cj0 = Math.floor((z - R) / CH), cj1 = Math.floor((z + R) / CH);
-    let ns = 0, nb = 0, fs = 0, fb = 0; const nr2 = Q.nearR * Q.nearR, fr2 = R * R;
+    let ns = 0, nb = 0, fs = 0, fb = 0; const nr2 = Q.nearR * Q.nearR, fr2 = R * R, dm = Q.detR + DET_MARGIN, dm2 = dm * dm; detCand.length = 0;
     const mS = spruceN.instanceMatrix.count, mB = birchN.instanceMatrix.count, mSF = spruceF.instanceMatrix.count, mBF = birchF.instanceMatrix.count;
     for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) {
       if (ci < 0 || cj < 0 || ci * CH > WX || cj * CH > WZ) continue;
@@ -498,11 +592,17 @@ async function main() {
         const sc = near ? a[k + 3] : a[k + 3] * 1.08;
         _q.setFromAxisAngle(_up, a[k + 4]); _s.set(sc, sc * (0.92 + (a[k + 4] % 1) * 0.2), sc); _p.set(a[k], a[k + 1], a[k + 2]); _m4.compose(_p, _q, _s);
         if (a[k + 5]) { if (near) { if (nb < mB) { birchN.setMatrixAt(nb, _m4); crownN.setMatrixAt(nb++, _m4); } } else if (fb < mBF) birchF.setMatrixAt(fb++, _m4); }
-        else if (near) { if (ns < mS) spruceN.setMatrixAt(ns++, _m4); } else if (fs < mSF) spruceF.setMatrixAt(fs++, _m4);
+        else if (near) { if (ns < mS) spruceN.setMatrixAt(ns++, _m4); if (d2 < dm2) detCand.push(d2, k, a); } else if (fs < mSF) spruceF.setMatrixAt(fs++, _m4);
       }
     }
-    spruceN.count = ns; birchN.count = crownN.count = nb; spruceF.count = fs; birchF.count = fb;
-    [spruceN, birchN, crownN, spruceF, birchF].forEach(m => m.instanceMatrix.needsUpdate = true);
+    // detaljgranar: de närmaste först; räcker inte platserna krymper gränsen så att inga hål uppstår
+    const order = []; for (let i = 0; i < detCand.length; i += 3) order.push(i); order.sort((p, q) => detCand[p] - detCand[q]);
+    const nd = Math.min(order.length, spruceD.instanceMatrix.count);
+    for (let i = 0; i < nd; i++) { const k = detCand[order[i] + 1], a = detCand[order[i] + 2]; const sc = a[k + 3];
+      _q.setFromAxisAngle(_up, a[k + 4]); _s.set(sc, sc * (0.92 + (a[k + 4] % 1) * 0.2), sc); _p.set(a[k], a[k + 1], a[k + 2]); spruceD.setMatrixAt(i, _m4.compose(_p, _q, _s)); }
+    detLimit = nd < order.length ? Math.max(0, Math.sqrt(detCand[order[nd - 1]]) - DET_MARGIN) : Q.detR;
+    spruceD.count = nd; spruceN.count = ns; birchN.count = crownN.count = nb; spruceF.count = fs; birchF.count = fb;
+    [spruceD, spruceN, birchN, crownN, spruceF, birchF].forEach(m => m.instanceMatrix.needsUpdate = true);
   }
   function treeHit(x, z, y) {
     const ci = Math.floor(x / CH), cj = Math.floor(z / CH);
@@ -533,7 +633,7 @@ async function main() {
           if (!topF) {
             if (kind < 0.5) diffuseColor.rgb *= 0.86 + 0.14*smoothstep(0.75, 0.95, fract(u/0.21));
             else diffuseColor.rgb *= 0.95 + 0.05*step(0.92, fract(vv/0.6));
-            if (vv < v0 + 0.45) diffuseColor.rgb = vec3(0.09,0.085,0.08);
+            if (vv < v0 + 0.45) diffuseColor.rgb = vec3(0.36,0.35,0.33) * (0.82 + 0.18*vn(vec2(u, vv)*1.7)) * (0.9 + 0.1*step(0.04, fract(vv/1.2)));
             float fv = vv - v0 - 0.45; float fl = floor(fv/2.9); float fy = fv - fl*2.9;
             float cw = kind > 1.5 ? 3.1 : 2.6; float ci = floor(u/cw + 0.5); float fx = u - ci*cw;
             float hw = kind > 1.5 ? 0.72 : 0.55;
@@ -931,15 +1031,15 @@ async function main() {
 
   function stopTiming(msg) { S.timing = false; timerEl.style.display = 'none'; splitEl.style.display = 'none'; ghost.visible = false; if (msg) setChip(S.run, msg); }
   function startRun(r) {
-    const [x, z] = r.pts[0], [x2, z2] = r.pts[Math.min(4, r.pts.length - 1)];
-    placeAt(x, z, Math.atan2(x2 - x, z2 - z)); S.armed = r; S.run = r; stopTiming(); prepGhost(r);
+    const [x0, z0] = r.pts[0], [x2, z2] = r.pts[Math.min(4, r.pts.length - 1)], yaw = Math.atan2(x2 - x0, z2 - z0), [x, z] = freeSpot(x0, z0, yaw);
+    placeAt(x, z, yaw); S.armed = r; S.run = r; stopTiming(); prepGhost(r);
     setChip(r, 'Åk igenom starten'); ui.hide();
     toast(r.name, LEVEL[r.color] + ' · ' + (r.len / 1000).toFixed(1).replace('.', ',') + ' km · ' + r.drop + ' m fallhöjd');
   }
   function startPark() {
     const [x, z] = fromPark(4, 0); placeAt(x, z, Math.atan2(PD[0], PD[1])); S.run = null; S.armed = null; stopTiming();
     setChip({ color: 'park', name: 'Snowpark' }, 'Hopp till vänster · rails till höger · halfpipe nederst'); ui.hide();
-    toast('Snowpark', coarse ? 'I luften: HUKA = framåtvolt · BROMS = bakåtvolt · dra = spin' : 'I luften: ↑ framåtvolt · ↓ bakåtvolt · ← → spin · håll Space = grab', 4);
+    toast('Snowpark', 'Hopp till vänster · rails till höger · halfpipe nederst', 3);
   }
   function startAt(x, z, label) { x = clamp(x, 40, WX - 40); z = clamp(z, 40, WZ - 40); const y0 = downhillYaw(x, z); [x, z] = freeSpot(x, z, y0); placeAt(x, z, downhillYaw(x, z)); S.run = S.armed = null; stopTiming(); setChip(null, label || 'Fri åkning'); ui.hide(); }
   // en plats utan hus runt sig och med fri sikt bakåt för kameran
@@ -1290,8 +1390,11 @@ async function main() {
       nearLift = null;
       if (S.mode === 'ski' && !S.air) { let bd = 1e9; for (const l of lifts) { const d = Math.hypot(S.p.x - l.a[0], S.p.z - l.a[1]) - (l === S.prefLift ? 15 : 0); if (d < (l.drag || l.ground ? 18 : 30) && d < bd) { bd = d; nearLift = l; } } }
       if (S.prefLift && Math.hypot(S.p.x - S.prefLift.a[0], S.p.z - S.prefLift.a[1]) > 80) S.prefLift = null;
-      const pr = S.mode === 'lift' ? 'Hoppa fram till toppen' : nearLift ? (nearLift.open ? 'Åk ' + nearLift.label : nearLift.label + ': ' + nearLift.why.toLowerCase()) : '';
-      if (pr !== lastPrompt) { lastPrompt = pr; promptEl.style.display = pr ? 'block' : 'none'; promptEl.textContent = ''; if (pr) { const b = document.createElement('b'); b.textContent = coarse ? 'LIFT' : 'E'; promptEl.append(b, pr); } bLift.style.display = pr ? 'block' : 'none'; }
+      const act = S.mode === 'lift' ? 'för att hoppa fram till toppen' : nearLift && nearLift.open ? 'för att åka ' + nearLift.label : '';
+      const pr = act ? 'A' + act : nearLift ? 'I' + nearLift.label + ': ' + nearLift.why.toLowerCase() : '';
+      if (pr !== lastPrompt) { lastPrompt = pr; promptEl.style.display = pr ? 'block' : 'none'; promptEl.textContent = '';
+        if (act) { const b = document.createElement('b'); b.textContent = coarse ? 'LIFT' : 'E'; promptEl.append('Tryck ', b, ' ' + act); } else if (pr) promptEl.append(pr.slice(1));
+        bLift.style.display = act ? 'block' : 'none'; }
       updateTrees(S.p.x, S.p.z, false);
       if (SET.time === 'auto' && sky.st.clock > 17.5 && !dayEnded) { dayEnded = true; ui.dayOver({ dist: day.dist, vert: day.vert, top: day.top, runs: day.runs.size, lifts: day.lifts }); }
     }
@@ -1304,6 +1407,7 @@ async function main() {
     for (const l of lifts) { l.tPrev = l.t; if (l.open && running) l.t += dt; }
     animateLifts(camera.position.x, camera.position.z, dt); if (crowd) crowd.update(running ? dt : 0, simTime);
     pose(dt, simTime); if (!api.camHold) updateCamera(dt); sky.update(dt, camera, running);
+    uDet.value.set(camera.position.x, detLimit, camera.position.z); uFresh.value += (clamp(sky.st.p.snow, 0, 1) * 0.22 - uFresh.value) * Math.min(1, dt * 0.05);
     if ((hudT += dt) > 0.08) { hudT = 0; spdEl.firstChild.nodeValue = S.mode === 'lift' ? 0 : Math.round(S.v.length() * 3.6); altEl.textContent = fmtNum(S.p.y) + ' m ö.h.'; ui.drawMini(); }
     if ((wxT += dt) > 1) { wxT = 0; wxEl.textContent = sky.fmtClock() + ' · ' + sky.weatherName() + ' · ' + Math.round(sky.st.p.wind) + ' m/s'; }
     if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.style.opacity = 0; }
@@ -1320,7 +1424,7 @@ async function main() {
   const st = RUNS.find(r => r.name.startsWith('Störtloppet')) || RUNS[0];
   placeAt(st.pts[0][0], st.pts[0][1], Math.atan2(st.pts[3][0] - st.pts[0][0], st.pts[3][1] - st.pts[0][1])); S.run = st; setChip(st, 'Välj backe');
   updateScore(); loadEl.remove(); ui.show();
-  const api = window.__are = { tiles, marks, step: dt => update(dt), freeze: false, S, input, placeAt, setCam: m => { camMode = m; }, camera, startRun, startPark, startLift, startAt, data, lifts, RUNS, toPark, fromPark, hAt, press, release, sky, progress, ui, crowd: () => crowd, nearestRun, useLift, kab, pisteAt, hBase, renderer,
+  const api = window.__are = { scene, tiles, marks, step: dt => update(dt), freeze: false, S, input, placeAt, setCam: m => { camMode = m; }, camera, startRun, startPark, startLift, startAt, data, lifts, RUNS, toPark, fromPark, hAt, press, release, sky, progress, ui, crowd: () => crowd, nearestRun, useLift, kab, pisteAt, hBase, renderer,
     sim: t => { for (let i = 0; i < t * 120; i++) { physics(1 / 120); if (i % 60 === 0) updateTrees(S.p.x, S.p.z, false); } } };
   requestAnimationFrame(t => { frame(t); mark('första bild'); });
 }

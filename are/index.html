@@ -43,7 +43,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-acti
 #toast{position:absolute;left:50%;top:24%;transform:translateX(-50%);text-align:center;font:800 clamp(28px,6vw,52px)/1.05 "Barlow Condensed",sans-serif;text-shadow:0 3px 14px rgba(0,0,0,.45);opacity:0;transition:opacity .25s;white-space:nowrap}
 #toast small{display:block;font-size:.45em;font-weight:600}
 #prompt{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:var(--glass);padding:8px 16px;border-radius:30px;font-weight:600;display:none;white-space:nowrap}
-#prompt b{background:var(--snow);color:var(--night);border-radius:4px;padding:0 6px;margin-right:8px}
+#prompt b{background:var(--snow);color:var(--night);border-radius:4px;padding:0 7px;margin:0 2px}
 #notes{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 228px);display:flex;flex-direction:column;gap:6px;align-items:flex-end;width:270px}
 .note{background:var(--snow);color:var(--night);border-left:5px solid var(--red);border-radius:4px;padding:7px 12px;font-size:14px;line-height:1.3;transition:opacity .4s,transform .4s;max-width:100%}
 .note b{display:block;font:700 17px/1.15 "Barlow Condensed",sans-serif}
@@ -52,14 +52,10 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-acti
 #coach .ct{font-weight:600;line-height:1.35}
 #coach .cn{font:700 13px "Barlow Condensed",sans-serif;opacity:.6;letter-spacing:.04em}
 #coach button{border:0;background:transparent;color:var(--night);text-decoration:underline;cursor:pointer;font-size:14px;white-space:nowrap;padding:8px 4px}
-#keys{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));font-size:13px;text-align:right;text-shadow:0 1px 6px rgba(0,0,0,.55);line-height:1.7}
-#keys b{display:inline-block;min-width:20px;text-align:center;background:rgba(255,255,255,.9);color:var(--night);border-radius:3px;padding:0 4px;margin-left:3px;font-weight:600;text-shadow:none}
-.nohints #keys{display:none}
 #touch{display:none}
-.coarse #keys{display:none}
 .coarse #touch{display:block}
 .coarse #prompt{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 168px);max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
-.coarse #prompt b{display:none}
+
 #stick{position:fixed;left:0;bottom:0;width:55%;height:46%;pointer-events:auto;touch-action:none}
 #stickKnob{position:absolute;width:74px;height:74px;margin:-37px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(255,255,255,.18);display:none}
 #btns{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(2,68px);gap:10px;pointer-events:auto}
@@ -157,6 +153,10 @@ td.num,th.num{text-align:right}
 @media(max-width:600px){.set{grid-template-columns:minmax(0,1fr);gap:6px}}
 .set .lab{font-weight:600}
 .set .help{grid-column:1/-1;font-size:13px;color:var(--mute);margin:-6px 0 6px}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 18px;font-size:14px}
+.keys div{display:flex;align-items:center;gap:10px}
+.keys kbd{font:600 13px Barlow,sans-serif;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:4px;padding:2px 7px;white-space:nowrap;min-width:34px;text-align:center}
+.keys span{color:var(--mute)}
 input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
 .seg{display:flex;gap:4px;flex-wrap:wrap}
 .seg button{background:transparent;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:6px 12px;min-height:38px;font:600 14px Barlow,sans-serif;cursor:pointer}
@@ -201,7 +201,6 @@ input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
   <div id="toast" aria-live="polite"></div>
   <div id="prompt"></div>
   <div id="coach" role="status"><div><div class="cn"></div><div class="ct"></div></div><button id="coachSkip">Hoppa över guiden</button></div>
-  <div id="keys">Svänga <b>←</b><b>→</b> &nbsp; Hukning <b>↑</b> &nbsp; Broms <b>↓</b> &nbsp; Hopp <b>Space</b><br>I luften: volt <b>↑</b><b>↓</b> &nbsp; spin <b>←</b><b>→</b> &nbsp; grab <b>Space</b><br>Lift <b>E</b> &nbsp; Tillbaka <b>R</b> &nbsp; Kamera <b>C</b> &nbsp; Karta <b>M</b> &nbsp; Meny <b>Esc</b></div>
   <div id="touch"><div id="stick"><div id="stickKnob"></div></div>
     <div id="btns"><button id="bLift">LIFT</button><button id="bJump">HOPP</button><button id="bTuck">HUKA</button><button id="bBrake">BROMS</button></div></div>
 </div>

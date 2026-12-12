@@ -108,7 +108,9 @@ Spelvärlden är 14,6 × 9,6 km och går från Duved i väster till Björnen och
 - **Långt bort** används ett grövre yttre rutnät med 163 m upplösning.
 - **Träd** är instansierade och läggs ut per ruta runt åkaren, i tre nivåer:
   - Närmast kameran (65–140 m beroende på grafiknivå) är granarna byggda av barrkvistar med hängande grenar. Snön på grenarna ökar med höjden mot trädgränsen. Bara dessa granar och björkarna närmast kastar skuggor.
-  - Längre bort används enklare granar i våningar.
+  - Längre bort (upp till 260–560 m) visas samma detaljgran som bilder från tre håll på korsade plan. Bilderna renderas när spelet startar, och snön läggs på per träd efter höjd över havet.
+  - Tätheten följer trädhöjdskartan: så många träd att kronorna täcker ungefär den andel skog som kartan visar, plus unga granar och björkar under de stora. Höga träd står därför glesare än låga.
+  - Granarna blir smalare mot trädgränsen. Fjällbjörkarna har kala, rödbruna kvistkronor.
   - Längst bort används enkla koner.
 - **Hus, liftstolpar och liftvagnar** ritas också instansierat.
 - **Snön** ritas i terrängens shader.

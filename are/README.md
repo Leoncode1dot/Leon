@@ -70,15 +70,21 @@ Spelvärlden är 14,6 × 9,6 km och går från Duved i väster till Björnen och
 ### Uppskattat eller påhittat
 
 - **Backarnas bredd där ingen skog kantar dem** (kalfjället och öppna partier): taggad i OpenStreetMap för 4 backar, annars uppskattad efter svårighetsgrad (26–38 m). Den uppmätta kanten är där skogen börjar. Den preparerade ytan kan i verkligheten vara något smalare.
-- **Hus:** höjd där våningar saknas (husen ovanför 800 m får högst två våningar), takform, färger och fönster.
+- **Hus:** läget och grundytan är verkliga. Uppskattat är:
+  - höjd där våningar saknas (husen ovanför 800 m får högst två våningar)
+  - takform, färger och fasadtyp (stående panel, liggande timmer eller puts med trä)
+  - stenfot, fönster med spröjs och fönsterluckor, dörrar med lampa
+  - balkonger, skorstenar med rök, och vilka fönster som lyser på kvällen
 - **Träd:**
   - De enskilda trädens exakta lägen är slumpade inom skogen. Tätheten och höjden följer trädhöjdskartan.
-  - Trädslaget (gran eller björk) är uppskattat efter höjd över havet och trädhöjd.
+  - Trädslaget (gran, tall eller björk) är uppskattat efter höjd över havet och trädhöjd. Trädhöjdskartan skiljer inte på trädslag.
+  - Trädens rörelse i vinden följer spelets simulerade vind.
 - **Snöns ytstruktur** är typiska mönster, inte uppmätta:
   - manchesterns räfflor (cirka 2,5 cm)
   - pistmaskinens drag (cirka 6 m)
   - andra åkares spår, som blir fler under dagen
   - vindpackad snö utanför pisten
+  - isfläckar i branta, hårt åkta partier, som blir fler under dagen och försvinner efter snöfall. De är simulerade och inte uppmätta. Samma fläckar används i fysiken: skidorna glider fortare och greppar sämre på is.
 - **Åkaren** (kropp, kläder, skidor, pjäxor) är gjord i koden. Inga varumärken.
 - **Ljuden** är syntetiserade och inte inspelade i Åre.
 - **Liftar:**
@@ -111,8 +117,15 @@ Spelvärlden är 14,6 × 9,6 km och går från Duved i väster till Björnen och
   - Längre bort (upp till 260–560 m) visas samma detaljgran som bilder från tre håll på korsade plan. Bilderna renderas när spelet startar, och snön läggs på per träd efter höjd över havet.
   - Tätheten följer trädhöjdskartan: så många träd att kronorna täcker ungefär den andel skog som kartan visar, plus unga granar och björkar under de stora. Höga träd står därför glesare än låga.
   - Granarna blir smalare mot trädgränsen. Fjällbjörkarna har kala, rödbruna kvistkronor.
-  - Längst bort används enkla koner.
+  - Tallarna har krokig stam, grå bark nedtill och rödbrun upptill, och barrtofsar på glesa grenar.
+  - Alla barrträd och björkar svajar lätt i vinden. Toppen rör sig mest.
+  - Längst bort används enkla koner och kronor.
 - **Hus, liftstolpar och liftvagnar** ritas också instansierat.
+  - Fasaden ritas i husets shader: panel eller timmer, hörnbrädor, stenfot, fönster med karm, spröjs och fönsterbleck, dörr och lampa. Fönstren lyser varmt när det skymmer.
+  - Balkongerna är egna instanser med räcken av spjälor och snö på golvet.
+  - Röken från skorstenarna är partiklar som driver med vinden. Den ritas bara nära kameran.
+- **Snörök:** när åkaren svänger, bromsar eller landar sprutar snö upp. Mer i lössnö och vid hårda inbromsningar.
+- **Kameran** skakar lätt i hög fart och dyker ner vid landning. Med inställningen Kamerarörelse: Lugn stängs skakningen av. Åkaren fjädrar i knäna vid landning och går djupare ner när den bromsar eller åker fort.
 - **Snön** ritas i terrängens shader.
   - Varje pistpunkt har koordinater tvärs och längs närmaste backe (`cordTex`, 7 m upplösning). Manchester, pistmaskinens drag och andra åkares spår ritas i de koordinaterna, så de följer backens riktning.
   - Räfflorna är normalstörningar med rundade åsar och V-formade fåror. De tonas ut när de blir mindre än en bildpunkt.

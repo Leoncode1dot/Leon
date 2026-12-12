@@ -189,8 +189,8 @@ export function createUI(W) {
         <li><b>Solens bana:</b> uträknad för Åres latitud i mitten av mars. Bergens skuggor räknas fram ur höjddatan medan solen rör sig.</li></ul>
       <h3>Uppskattat eller påhittat</h3><ul>
         <li>Backarnas bredd där ingen skog kantar dem (på kalfjället och i öppna partier): ${wOSM ? 'taggad i OpenStreetMap för ' + wOSM + ' backar, annars ' : ''}uppskattad efter svårighetsgrad (26–38 m). Den uppmätta kanten är där skogen börjar; den preparerade ytan kan i verkligheten vara något smalare.</li>
-        <li>Husens höjd där våningar saknas, takform, färger och fönster. Enskilda träds exakta lägen (slumpade inom skogen; tätheten och höjden följer trädhöjdskartan) och trädslaget (gran eller björk, uppskattat efter höjd över havet och trädhöjd).</li>
-        <li>Snöns ytstruktur: manchesterns räfflor (cirka 2,5 cm), pistmaskinens drag (cirka 6 m), andra åkares spår och vindpackad snö är typiska mönster, inte uppmätta.</li>
+        <li>Husens höjd där våningar saknas, takform, färger, fasader, fönster, balkonger och skorstensrök (läge och grundyta är verkliga). Enskilda träds exakta lägen (slumpade inom skogen; tätheten och höjden följer trädhöjdskartan) och trädslaget (gran, tall eller björk, uppskattat efter höjd över havet och trädhöjd).</li>
+        <li>Snöns ytstruktur: manchesterns räfflor (cirka 2,5 cm), pistmaskinens drag (cirka 6 m), andra åkares spår, vindpackad snö och isfläckar är typiska mönster, inte uppmätta. Isfläckarna påverkar också greppet.</li>
         <li>Åkaren, kläderna och utrustningen är gjorda i koden. Ljuden är syntetiserade.</li>
         <li>Liftstolpar där OpenStreetMap saknar dem, stolparnas höjd, stationshusens utseende och liftvagnarnas form. Hastighet där åktid saknas (typvärden per lifttyp).</li>
         <li><b>Öppettider 08:30–16:30, vindstängningar, väder, andra åkare, liftköer och pistmaskiner</b> är spelets simulering. Spelet visar inte verklig driftstatus eller verkligt väder.</li>
